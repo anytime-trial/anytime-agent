@@ -73,10 +73,13 @@ jobs:
             echo "::error::coverage/ is included in the VSIX"
             exit 1
           fi
-          printf '%s\n' "$listing" | grep -q '^extension/dist/extension.js$' || {
-            echo "::error::dist/extension.js is missing from the VSIX"
-            exit 1
-          }
+          # 実行時に使うファイル。除外パターンの書き間違いで落ちたら止める。
+          for f in dist/extension.js dist/agent-status-worker.js dist/airspace.js dist/memory-hook.js dist/uninstall.js skills/manifest.json; do
+            if ! printf '%s\n' "$listing" | grep -qxF "extension/$f"; then
+              echo "::error::$f is missing from the VSIX"
+              exit 1
+            fi
+          done
 
       - name: Upload agent VSIX artifact
         uses: actions/upload-artifact@v4
