@@ -11,7 +11,7 @@ import {
   listSections,
   parseLockedSections,
   type LockViolation,
-} from '@anytime-markdown/section-lock-core';
+} from '@anytime-trial/section-lock-core';
 
 export interface SectionLockVerdict {
   kind: 'pass' | 'warn' | 'deny';
