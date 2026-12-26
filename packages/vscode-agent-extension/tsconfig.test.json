@@ -9,10 +9,7 @@
     // （webpack の ts-loader は transpileOnly、専用の tsc スクリプトも無い）、DOM を足すと
     // extension host が誤って window / document を参照しても型エラーにならなくなる。
     // 実行時には存在しないため ReferenceError として初めて表面化する。
-    "types": ["node", "jest"],
-    "paths": {
-      "@anytime-markdown/vscode-common": ["../vscode-common/src/index.ts"]
-    }
+    "types": ["node", "jest"]
   },
   "include": ["src/**/*.ts"]
 }

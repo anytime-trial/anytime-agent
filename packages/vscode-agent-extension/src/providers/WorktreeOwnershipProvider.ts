@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { resolveGitExecutable } from '@anytime-trial/process-core';
-import { formatLocalDateTime } from '@anytime-markdown/vscode-common';
+import { formatLocalDateTime } from '@anytime-trial/vscode-common';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';

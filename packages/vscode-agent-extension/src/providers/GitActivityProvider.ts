@@ -5,7 +5,7 @@ import {
   listWorkSnapshots,
   type WorkSnapshot,
 } from '@anytime-markdown/agent-core';
-import { resolveLocalTimeZone } from '@anytime-markdown/vscode-common';
+import { resolveLocalTimeZone } from '@anytime-trial/vscode-common';
 import * as vscode from 'vscode';
 
 import { AgentLogger } from '../utils/AgentLogger';

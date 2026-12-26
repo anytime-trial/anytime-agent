@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { SessionMapping, MappingState, AgentSource } from '@anytime-markdown/agent-core';
-import { formatLocalDateTime, formatLocalTime } from '@anytime-markdown/vscode-common';
+import { formatLocalDateTime, formatLocalTime } from '@anytime-trial/vscode-common';
 import type { TodayStats } from '../status/types';
 import type { UsageLimitRow, UsageSeverity } from '../usage/parseClaudeUsage';
 
