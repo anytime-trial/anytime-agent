@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const {
   ArgumentError,
   parseArgs,
@@ -105,13 +105,43 @@ describe('runBaseline', () => {
     expect(runBaseline(big, process.cwd())).toMatchObject({ exitCode: 0, timedOut: false });
   });
 
+  // コマンドラインに marker を含む、自分以外のプロセスの pid を返す。
+  // Why not pgrep だけ: 最小構成のコンテナ（procps なし）には pgrep が無く、テストが環境の都合で落ちる。
+  // Linux では /proc を読み、/proc の無い macOS だけ pgrep を使う。
+  function findPidsByMarker(marker) {
+    if (fs.existsSync('/proc/self/cmdline')) {
+      return fs
+        .readdirSync('/proc')
+        .filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid)
+        .filter((pid) => {
+          try {
+            return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(marker);
+          } catch {
+            return false; // 走査の途中で終了したプロセス
+          }
+        });
+    }
+    const result = spawnSync('pgrep', ['-f', marker], { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    return result.stdout.split('\n').filter(Boolean);
+  }
+
   const posixIt = process.platform === 'win32' ? it.skip : it;
+  posixIt('残存プロセスの確認が、生きているプロセスを見つけられる', () => {
+    const marker = `contract-check-alive-${process.pid}`;
+    const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 20000)', marker], { stdio: 'ignore' });
+    try {
+      expect(findPidsByMarker(marker)).toContain(String(child.pid));
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
   posixIt('タイムアウトしたら、検証コマンドの孫プロセスも残さない', () => {
     const marker = `contract-check-orphan-${process.pid}`;
     const command = `"${process.execPath}" -e "setTimeout(()=>{}, 20000)" ${marker}; true`;
     expect(runBaseline(command, process.cwd(), { timeoutMs: 300 }).timedOut).toBe(true);
-    const survivors = spawnSync('pgrep', ['-f', marker], { encoding: 'utf8' }).stdout.trim();
-    expect(survivors).toBe('');
+    expect(findPidsByMarker(marker)).toEqual([]);
   });
 });
 
