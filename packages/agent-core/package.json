@@ -10,7 +10,7 @@
     "test": "jest --maxWorkers=1 --passWithNoTests"
   },
   "dependencies": {
-    "@anytime-markdown/process-core": "*",
+    "@anytime-trial/process-core": "0.1.0",
     "@anytime-markdown/section-lock-core": "*"
   },
   "devDependencies": {
