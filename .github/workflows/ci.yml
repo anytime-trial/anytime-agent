@@ -64,6 +64,20 @@ jobs:
         run: npx "${{ env.VSCE_SPEC }}" package --no-dependencies
         working-directory: ${{ env.EXTENSION_DIR }}
 
+      # テストの出力（coverage/）が配布物に混ざっていないことを確かめる。除外は .vscodeignore が行う。
+      - name: Verify VSIX contents
+        working-directory: ${{ env.EXTENSION_DIR }}
+        run: |
+          listing="$(unzip -Z1 ./*.vsix)"
+          if printf '%s\n' "$listing" | grep -q '^extension/coverage/'; then
+            echo "::error::coverage/ is included in the VSIX"
+            exit 1
+          fi
+          printf '%s\n' "$listing" | grep -q '^extension/dist/extension.js$' || {
+            echo "::error::dist/extension.js is missing from the VSIX"
+            exit 1
+          }
+
       - name: Upload agent VSIX artifact
         uses: actions/upload-artifact@v4
         with:
