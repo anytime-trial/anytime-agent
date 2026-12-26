@@ -137,11 +137,19 @@ describe('runBaseline', () => {
     }
   });
 
-  posixIt('タイムアウトしたら、検証コマンドの孫プロセスも残さない', () => {
+  posixIt('タイムアウトしたら、検証コマンドの孫プロセスも残さない', async () => {
     const marker = `contract-check-orphan-${process.pid}`;
     const command = `"${process.execPath}" -e "setTimeout(()=>{}, 20000)" ${marker}; true`;
     expect(runBaseline(command, process.cwd(), { timeoutMs: 300 }).timedOut).toBe(true);
-    expect(findPidsByMarker(marker)).toEqual([]);
+    // SIGKILL は終了を待たない。直後の 1 回だけで判定すると、負荷が高いときに終了途中のプロセスを残存と数える。
+    // 孫プロセスは 20 秒生きるので、2 秒の猶予では本当の残存を見逃さない。
+    const deadline = Date.now() + 2000;
+    let survivors = findPidsByMarker(marker);
+    while (survivors.length > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      survivors = findPidsByMarker(marker);
+    }
+    expect(survivors).toEqual([]);
   });
 });
 
