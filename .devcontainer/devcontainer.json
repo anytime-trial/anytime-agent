@@ -1,0 +1,17 @@
+{
+  "name": "anytime-agent",
+  "dockerComposeFile": [
+    "../docker-compose.yml"
+  ],
+  "service": "anytime-agent",
+  "workspaceFolder": "/anytime-agent",
+  "remoteUser": "user",
+  "mounts": [
+    "source=${localEnv:HOME}/.ssh,target=/home/user/.ssh,type=bind,consistency=cached",
+    "source=${localEnv:HOME}/.claude,target=/home/user/.claude,type=bind,consistency=cached"
+  ],
+  "containerEnv": {
+    "GH_TOKEN": "${localEnv:GH_TOKEN}"
+  },
+  "postCreateCommand": "sudo chown -R user:user /anytime-agent/node_modules && npm ci && (uvx --from git+https://github.com/oraios/serena serena --help >/dev/null 2>&1 || echo '[postCreate] serena の事前取得に失敗（オフライン？）。初回の MCP 接続時にネットワークが要る')"
+}
