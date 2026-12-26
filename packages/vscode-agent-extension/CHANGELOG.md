@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.3.2] - 2026-12-26
+
+### Changed
+
+- Switched the shared libraries used internally to their published npm versions. There are no functional changes.
+
 ## [2.3.1] - 2026-12-26
 
 ### Fixed
