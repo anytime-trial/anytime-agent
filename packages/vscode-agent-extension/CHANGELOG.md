@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Bundled skill `anytime-dev-cycle`: the preflight check no longer requires a `review` folder under docsRoot. Review findings are written to the task `log.md`, so a docs repository without that folder was reported as a required failure and the cycle could not start. The adoption steps of `anytime-dev-audit` no longer create the folder either.
+
 ## [2.3.0] - 2026-12-26
 
 ### Added

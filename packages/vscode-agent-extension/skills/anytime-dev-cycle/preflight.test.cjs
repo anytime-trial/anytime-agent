@@ -306,7 +306,7 @@ describe('collectChecks: skill-integrity（統合・tmp dir）', () => {
   function makeFixture() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'preflight-test-'));
     const docsRoot = path.join(root, 'docs');
-    for (const d of ['proposal', 'plan', 'spec', 'review']) {
+    for (const d of ['proposal', 'plan', 'spec']) {
       fs.mkdirSync(path.join(docsRoot, d), { recursive: true });
     }
     const skillDir = path.join(root, 'skill');
@@ -332,6 +332,32 @@ describe('collectChecks: skill-integrity（統合・tmp dir）', () => {
     const integrity = checks.find((c) => c.id === 'skill-integrity');
     expect(integrity.passed).toBe(true);
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // リグレッション: 相互レビューの指摘はタスクの log.md に書くため、docsRoot に review フォルダは無い。
+  it('docsRoot に review フォルダが無くても docs-root は passed=true', () => {
+    const { root, docsRoot, skillDir } = makeFixture();
+    try {
+      expect(fs.existsSync(path.join(docsRoot, 'review'))).toBe(false);
+      const { checks } = collectChecks({ workspaceRoot: root, docsRoot, skillDir });
+      const docs = checks.find((c) => c.id === 'docs-root');
+      expect(docs.passed).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('docsRoot に plan フォルダが無ければ docs-root は passed=false で欠落名を報告する', () => {
+    const { root, docsRoot, skillDir } = makeFixture();
+    try {
+      fs.rmSync(path.join(docsRoot, 'plan'), { recursive: true });
+      const { checks } = collectChecks({ workspaceRoot: root, docsRoot, skillDir });
+      const docs = checks.find((c) => c.id === 'docs-root');
+      expect(docs.passed).toBe(false);
+      expect(docs.detail).toContain('plan');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('委譲スクリプト（delegation-triage.cjs）が欠落したら passed=false で欠落名を報告する', () => {
