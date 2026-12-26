@@ -82,11 +82,12 @@
 | --- | --- |
 | `packages/vscode-agent-extension` | 拡張本体と、同梱するスキル（`skills/`） |
 | `packages/agent-core` | 拡張のロジック（状態ワーカー・記憶層・airspace） |
-| `packages/process-core` | git 実行ファイルの解決 |
-| `packages/section-lock-core` | セクションロックの判定 |
-| `packages/vscode-common` | 日時整形・スキル配布・atomic write |
 
-- `process-core`・`section-lock-core`・`vscode-common` は、anytime-markdown リポジトリにある同名パッケージの複製である。確認なしに片側だけ修正しない。直したら、相手のリポジトリへ同じ変更を入れるか、未反映であることを完了報告に書く。
+- 次の 3 つは npm の公開版を使う。正本は anytime-markdown リポジトリの `libs/` にある。直すときは正本を直して公開し、本リポジトリの依存の版を上げる。版は固定する。
+  - `@anytime-trial/process-core`: git 実行ファイルの解決
+  - `@anytime-trial/section-lock-core`: セクションロックの判定
+  - `@anytime-trial/vscode-common`: 日時整形・スキル配布・atomic write
+- uninstall スクリプト（`src/uninstall/`）から辿れるコードは、`@anytime-trial/vscode-common` を入口 `./atomic-write` だけから import する。入口 `.` は `vscode` を読み込み、VS Code の外では動かない。
 - 次の 2 つは、anytime-markdown とコードを共有せずに同じ規則を持つ。変えるときは相手も変える。
   - 編集状況の読み出し（`packages/agent-core/__tests__/workerStatusContract.test.ts`）。読み手は markdown 拡張。
   - 判断ログ `log.md` の置き場所（`packages/vscode-agent-extension/src/hooks/__tests__/taskRecordsDirContract.test.ts`）。読み手は Trail の取り込み。

@@ -1,5 +1,5 @@
 import type { WorkSnapshot } from '@anytime-markdown/agent-core';
-import { formatLocalDateTime } from '@anytime-markdown/vscode-common';
+import { formatLocalDateTime } from '@anytime-trial/vscode-common';
 
 /** 日時を解釈できなかった行のラベル。兄弟ビュー（GitActivityItem）と同じ文言に揃える。 */
 const UNKNOWN_TIME_LABEL = '時刻不明';

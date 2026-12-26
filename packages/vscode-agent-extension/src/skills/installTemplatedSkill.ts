@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { readSkillVersionMarker, recordSkillVersion, type InstallSkillLogger } from '@anytime-markdown/vscode-common';
+import { readSkillVersionMarker, recordSkillVersion, type InstallSkillLogger } from '@anytime-trial/vscode-common';
 
 const SKILL_FILE = 'SKILL.md';
 const TEMPLATE_FILE = 'SKILL.md.template';

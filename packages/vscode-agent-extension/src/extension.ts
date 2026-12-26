@@ -10,7 +10,7 @@ import {
   resolveRepoRoot,
   restoreCommand,
 } from '@anytime-markdown/agent-core';
-import { formatLocalDateTime } from '@anytime-markdown/vscode-common';
+import { formatLocalDateTime } from '@anytime-trial/vscode-common';
 import * as vscode from 'vscode';
 
 import { installAirspaceBundle } from './airspace/installAirspaceBundle';

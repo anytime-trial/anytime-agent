@@ -5,7 +5,7 @@ import {
   installStaticSkillDir,
   readBundledSkillManifest,
   readSkillVersionMarker,
-} from '@anytime-markdown/vscode-common';
+} from '@anytime-trial/vscode-common';
 
 import { installTemplatedSkill } from './installTemplatedSkill';
 import { AgentLogger } from '../utils/AgentLogger';

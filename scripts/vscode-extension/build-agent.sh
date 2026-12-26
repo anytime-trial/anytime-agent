@@ -12,8 +12,6 @@ echo "=== Anytime Agent: Build & Install ==="
 cd "$REPO_ROOT"
 npm install --ignore-scripts 2>/dev/null || npm install
 
-echo "Building workspace dependencies..."
-node "$REPO_ROOT/scripts/vscode-extension/_build-workspace-deps.mjs" "$EXT_DIR"
 echo "Generating third-party notices..."
 node "$REPO_ROOT/scripts/generate-third-party-notices.mjs" "$EXT_DIR" "$EXT_DIR/THIRD-PARTY-NOTICES.md"
 
