@@ -1,23 +1,22 @@
 # anytime-agent
 
 VS Code 拡張 **Anytime Agent**（`anytime-trial.anytime-agent`）のリポジトリ。
-[anytime-markdown](https://github.com/anytime-trial/anytime-markdown) のモノレポから切り出した。
 
 拡張の説明は [packages/vscode-agent-extension/README.ja.md](packages/vscode-agent-extension/README.ja.md)（[English](packages/vscode-agent-extension/README.md)）にある。
 
 ## 構成
 
-npm workspace。配置は切り出し元と同じにしてある。
+npm workspace で 5 パッケージを持つ。
 
 | パッケージ | 内容 |
 | --- | --- |
 | `packages/vscode-agent-extension` | 拡張本体と、同梱するスキル（`skills/`） |
 | `packages/agent-core` | 拡張のロジック（状態ワーカー・記憶層・airspace） |
-| `packages/process-core` | git 実行ファイルの解決など。anytime-markdown と共有 |
-| `packages/section-lock-core` | セクションロックの判定。anytime-markdown と共有 |
-| `packages/vscode-common` | 日時整形・スキル配布・atomic write。anytime-markdown と共有 |
+| `packages/process-core` | git 実行ファイルの解決 |
+| `packages/section-lock-core` | セクションロックの判定 |
+| `packages/vscode-common` | 日時整形・スキル配布・atomic write |
 
-共有の 3 パッケージは anytime-markdown にある同名パッケージの複製。片方を直したら、もう片方へ手で反映する。
+`process-core`・`section-lock-core`・`vscode-common` は、[anytime-markdown](https://github.com/anytime-trial/anytime-markdown) にある同名パッケージの複製である。片方を直したら、もう片方へ手で反映する。
 
 ## 開発
 
