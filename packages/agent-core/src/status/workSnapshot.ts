@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { resolveGitExecutable } from '@anytime-markdown/process-core';
+import { resolveGitExecutable } from '@anytime-trial/process-core';
 import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';

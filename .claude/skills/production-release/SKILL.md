@@ -45,7 +45,7 @@ git switch -c feature/release-agent-v<version>   # 版と CHANGELOG はこの作
 
 | 同期セット（同じ版にする） | 上げないもの |
 | --- | --- |
-| `package.json`（root）、`packages/vscode-agent-extension/package.json` | `agent-core`・`process-core`・`section-lock-core`・`vscode-common`（独立した版。webpack が同梱する） |
+| `package.json`（root）、`packages/vscode-agent-extension/package.json` | `agent-core`・`section-lock-core`・`vscode-common`（独立した版。webpack が同梱する） |
 
 - 版は `x.y.z` の形にする。prerelease（`-beta.1` など）は判定スクリプトが拒む。
 - 2 つの `package.json` を手で直したあと、`npm install --package-lock-only --ignore-scripts` で `package-lock.json` を合わせる。差分が版の行だけであることを `git diff package-lock.json` で確かめる。依存の版が動いたら止めて、人へ聞く（パッケージの更新は都度承認）。

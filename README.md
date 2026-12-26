@@ -6,17 +6,18 @@ VS Code 拡張 **Anytime Agent**（`anytime-trial.anytime-agent`）のリポジ�
 
 ## 構成
 
-npm workspace で 5 パッケージを持つ。
+npm workspace で 4 パッケージを持つ。
 
 | パッケージ | 内容 |
 | --- | --- |
 | `packages/vscode-agent-extension` | 拡張本体と、同梱するスキル（`skills/`） |
 | `packages/agent-core` | 拡張のロジック（状態ワーカー・記憶層・airspace） |
-| `packages/process-core` | git 実行ファイルの解決 |
 | `packages/section-lock-core` | セクションロックの判定 |
 | `packages/vscode-common` | 日時整形・スキル配布・atomic write |
 
-`process-core`・`section-lock-core`・`vscode-common` は、[anytime-markdown](https://github.com/anytime-trial/anytime-markdown) にある同名パッケージの複製である。片方を直したら、もう片方へ手で反映する。
+`section-lock-core`・`vscode-common` は、[anytime-markdown](https://github.com/anytime-trial/anytime-markdown) にある同名パッケージの複製である。片方を直したら、もう片方へ手で反映する。
+
+git 実行ファイルの解決は、anytime-markdown が npm へ公開している `@anytime-trial/process-core` を使う。
 
 ## 開発
 

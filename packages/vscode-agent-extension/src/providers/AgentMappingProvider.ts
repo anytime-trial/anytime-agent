@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { resolveGitExecutable } from '@anytime-markdown/process-core';
+import { resolveGitExecutable } from '@anytime-trial/process-core';
 import * as vscode from 'vscode';
 import type { ClaudeUsageCoordinator, ClaudeUsageRefreshResult } from '../usage/ClaudeUsageCoordinator';
 import type { UsageLimitRow } from '../usage/parseClaudeUsage';
