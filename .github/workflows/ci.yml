@@ -90,16 +90,19 @@ jobs:
           # main は長く残す。公開の失敗の原因を直してから、失敗したジョブだけを再実行できるようにする。
           retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 3 }}
 
-  # 判定の規則は scripts/release/decidePublish.mjs にある。
-  publish-agent:
+  # 公開するかを決める。権限は読み取りだけにする。ここで動く Marketplace の照会（npx）に、
+  # 公開用の OIDC トークンを要求させないためである。判定の規則は scripts/release/decidePublish.mjs にある。
+  release-check:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # contents: write はタグと GitHub Release、id-token: write は Marketplace の Trusted Publishing に使う。
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.decide.outputs.publish }}
+      release: ${{ steps.decide.outputs.release }}
     steps:
       - uses: actions/checkout@v5
 
@@ -132,7 +135,7 @@ jobs:
         if: steps.tag_check.outputs.exists == 'false'
         run: npx "${{ env.VSCE_SPEC }}" show "$EXTENSION_ID" --json > "$RUNNER_TEMP/marketplace.json"
 
-      # タグの push の後で Release の作成だけが失敗した実行を、再実行で復旧するために調べる。
+      # タグの push の後で Release の作成だけが失敗した実行を、後の実行で復旧するために調べる。
       # 照会の失敗を「無い」と読んでも、作成が重複で失敗するだけで、公開には影響しない。
       - name: Check if GitHub Release exists
         id: release_check
@@ -161,20 +164,34 @@ jobs:
             --release-exists "$RELEASE_EXISTS" \
             --marketplace-json "$RUNNER_TEMP/marketplace.json"
 
+  # Marketplace へ公開する。id-token: write を持つのはこのジョブだけで、公開すると決まったときにしか動かない。
+  # 認証は Trusted Publishing（GitHub Actions の OIDC）。PAT もシークレットも使わない。
+  # Marketplace の publisher 側のポリシーは、このファイル名（ci.yml）に結び付いている。名前を変えるならポリシーも作り直す。
+  publish-agent:
+    if: needs.release-check.outputs.publish == 'true'
+    needs: [ci, release-check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+
       - name: Download VSIX from CI
-        if: steps.decide.outputs.publish == 'true' || steps.decide.outputs.release == 'true'
         uses: actions/download-artifact@v4
         with:
           name: vsix-agent-ci
           path: ${{ env.EXTENSION_DIR }}
 
-      # 認証は Trusted Publishing（GitHub Actions の OIDC）。PAT もシークレットも使わない。
-      # Marketplace の publisher 側のポリシーは、このファイル名（ci.yml）に結び付いている。名前を変えるならポリシーも作り直す。
       - name: Publish to Marketplace
-        if: steps.decide.outputs.publish == 'true'
         working-directory: ${{ env.EXTENSION_DIR }}
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.release-check.outputs.version }}
         run: |
           vsix="anytime-agent-$VERSION.vsix"
           if [ ! -f "$vsix" ]; then
@@ -184,20 +201,57 @@ jobs:
           fi
           npx "${{ env.VSCE_SPEC }}" publish --oidc --packagePath "$vsix"
 
+  # タグと GitHub Release を作る。contents: write を持つのはこのジョブだけ。
+  # 公開した実行に加えて、タグはあるが Release が無い実行（release=true・publish=false）でも動く。
+  # このジョブだけが失敗したら、失敗したジョブを再実行する。判定の結果は元の実行のものが使われる。
+  release-agent:
+    if: >-
+      ${{ !cancelled()
+      && needs.ci.result == 'success'
+      && needs.release-check.result == 'success'
+      && needs.release-check.outputs.release == 'true'
+      && (needs.publish-agent.result == 'success' || needs.publish-agent.result == 'skipped') }}
+    needs: [ci, release-check, publish-agent]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download VSIX from CI
+        uses: actions/download-artifact@v4
+        with:
+          name: vsix-agent-ci
+          path: ${{ env.EXTENSION_DIR }}
+
+      # 再実行でタグが既にあれば作らない。別のコミットを指していたら止める。
       - name: Create git tag
-        if: steps.decide.outputs.publish == 'true'
         env:
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.release-check.outputs.tag }}
         run: |
-          git tag "$TAG"
-          git push origin "refs/tags/$TAG"
+          status=0
+          line="$(git ls-remote --exit-code --tags origin "refs/tags/$TAG")" || status=$?
+          case "$status" in
+            0)
+              if [ "${line%%[[:space:]]*}" != "$GITHUB_SHA" ]; then
+                echo "::error::$TAG already exists and points at another commit"
+                exit 1
+              fi
+              echo "$TAG already exists at this commit"
+              ;;
+            2)
+              git tag "$TAG"
+              git push origin "refs/tags/$TAG"
+              ;;
+            *) echo "::error::git ls-remote failed with status $status"; exit 1 ;;
+          esac
 
       - name: Create GitHub Release
-        if: steps.decide.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ needs.release-check.outputs.tag }}
+          VERSION: ${{ needs.release-check.outputs.version }}
         run: |
           gh release create "$TAG" "$EXTENSION_DIR/anytime-agent-$VERSION.vsix" \
             --title "Anytime Agent $TAG" \

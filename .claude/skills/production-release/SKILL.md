@@ -171,8 +171,9 @@ gh pr merge <番号> --merge --match-head-commit "$RELEASE_SHA"
 マージ後、`main` への push で CI が次を行う。
 
 1. テスト・ビルド・VSIX の作成（`ci` ジョブ）
-2. 公開の判定（`scripts/release/check-publish.mjs`）
-3. Marketplace へ公開、タグ `agent-v<version>` の作成、GitHub Release の作成（VSIX を添付）
+2. 公開の判定（`release-check` ジョブ。`scripts/release/check-publish.mjs`）
+3. Marketplace へ公開（`publish-agent` ジョブ）
+4. タグ `agent-v<version>` と GitHub Release の作成（`release-agent` ジョブ。VSIX を添付）
 
 ### 段 10: 公開確認
 
@@ -203,7 +204,8 @@ npx @vscode/vsce@4.1.1 show anytime-trial.anytime-agent --json | grep -m1 '"vers
 | 公開のステップが途中で失敗 | ジョブごと再実行する。OIDC のトークンは 1 回しか交換できず、Marketplace の資格情報は 15 分で切れる |
 | タグはできたが GitHub Release が無い | 失敗したジョブを再実行する。タグがそのコミットを指していれば、Release だけを作る（`release=true`） |
 | 判定のステップが失敗（Marketplace の照会） | 時間を置いて再実行する。照会できないまま公開しない作りである |
-| 公開済みでタグが無い（公開の後で失敗した） | 公開されたコミットを確かめたうえで、人の承認を得てタグと Release を手で作る: `git tag agent-v<version> <コミット>` → `git push origin refs/tags/agent-v<version>` → `gh release create agent-v<version> <vsix> --generate-notes --verify-tag` |
+| 公開済みでタグが無い（`release-agent` ジョブが失敗した） | 失敗したジョブを再実行する。タグと Release を作る。判定の結果は元の実行のものが使われる |
+| 公開済みでタグが無く、再実行もできない | 公開されたコミットを確かめたうえで、人の承認を得てタグと Release を手で作る: `git tag agent-v<version> <コミット>` → `git push origin refs/tags/agent-v<version>` → `gh release create agent-v<version> <vsix> --generate-notes --verify-tag` |
 | 公開前に CI が失敗 | `develop` から切った作業ブランチで直して `develop` へマージし、段 5 からやり直す。版は上げ直さない |
 | 公開後に不具合が分かった | 作業ブランチで直して `develop` へマージし、パッチの版を上げて出し直す。急ぐときは、人が Marketplace の管理画面で該当の版を取り下げる |
 
