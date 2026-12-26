@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Marketplace CLI の spec。scripts/vscode-extension/build-agent.sh と同じ版を使う。
+env:
+  VSCE_SPEC: "@vscode/vsce@3.9.2"
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # ~/.claude へフックを登録するテストを含むため、HOME を使い捨てにする。
+      - name: Run tests (isolated HOME)
+        env:
+          HOME: ${{ runner.temp }}/agent-test-home
+        run: |
+          mkdir -p "$HOME"
+          npm test
+          if [ -e "$HOME/.claude" ] || [ -e "$HOME/.vscode-server" ]; then
+            echo "::error::Protected-path side effect detected under isolated HOME"
+            find "$HOME" -maxdepth 3 -type f | head -20
+            exit 1
+          fi
+
+      - name: Build agent extension
+        run: npm run package
+
+      - name: Package agent VSIX
+        run: npx "${{ env.VSCE_SPEC }}" package --no-dependencies
+        working-directory: packages/vscode-agent-extension
+
+      - name: Upload agent VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vsix-agent-ci
+          path: packages/vscode-agent-extension/*.vsix
+          retention-days: 3

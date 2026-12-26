@@ -1,0 +1,17 @@
+out
+dist
+node_modules
+coverage/
+.vscode-test/
+*.vsix
+*.tsbuildinfo
+.env*
+!.env*.example
+.anytime
+.claude/*
+.vscode
+.worktrees
+.serena
+
+# build 時生成の第三者ライセンス表記（配布物に同梱・コミットしない）
+packages/vscode-*-extension/THIRD-PARTY-NOTICES.md
