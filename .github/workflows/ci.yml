@@ -226,9 +226,12 @@ jobs:
           path: ${{ env.EXTENSION_DIR }}
 
       # 再実行でタグが既にあれば作らない。別のコミットを指していたら止める。
+      # タグを新しく作るのは、この実行で公開したときだけ。Release だけを作る経路でタグが消えていたら、
+      # 人が意図して消した可能性があるので、作り直さずに止める。
       - name: Create git tag
         env:
           TAG: ${{ needs.release-check.outputs.tag }}
+          PUBLISH_RESULT: ${{ needs.publish-agent.result }}
         run: |
           status=0
           line="$(git ls-remote --exit-code --tags origin "refs/tags/$TAG")" || status=$?
@@ -241,6 +244,10 @@ jobs:
               echo "$TAG already exists at this commit"
               ;;
             2)
+              if [ "$PUBLISH_RESULT" != "success" ]; then
+                echo "::error::$TAG is missing, but this run did not publish. Not recreating the tag."
+                exit 1
+              fi
               git tag "$TAG"
               git push origin "refs/tags/$TAG"
               ;;
