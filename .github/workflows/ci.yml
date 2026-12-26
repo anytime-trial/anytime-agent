@@ -70,7 +70,8 @@ jobs:
           name: vsix-agent-ci
           path: ${{ env.EXTENSION_DIR }}/*.vsix
           if-no-files-found: error
-          retention-days: 3
+          # main は長く残す。VSCE_PAT の登録し直しを待ってから、失敗したジョブだけを再実行できるようにする。
+          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 3 }}
 
   # 判定の規則は scripts/release/decidePublish.mjs にある。
   publish-agent:
@@ -98,9 +99,12 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           status=0
-          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || status=$?
+          line="$(git ls-remote --exit-code --tags origin "refs/tags/$TAG")" || status=$?
           case "$status" in
-            0) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            0)
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "sha=${line%%[[:space:]]*}" >> "$GITHUB_OUTPUT"
+              ;;
             2) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::git ls-remote failed with status $status"; exit 1 ;;
           esac
@@ -109,15 +113,37 @@ jobs:
         if: steps.tag_check.outputs.exists == 'false'
         run: npx "${{ env.VSCE_SPEC }}" show "$EXTENSION_ID" --json > "$RUNNER_TEMP/marketplace.json"
 
+      # タグの push の後で Release の作成だけが失敗した実行を、再実行で復旧するために調べる。
+      # 照会の失敗を「無い」と読んでも、作成が重複で失敗するだけで、公開には影響しない。
+      - name: Check if GitHub Release exists
+        id: release_check
+        if: steps.tag_check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Decide whether to publish
         id: decide
+        env:
+          TAG_EXISTS: ${{ steps.tag_check.outputs.exists }}
+          TAG_SHA: ${{ steps.tag_check.outputs.sha }}
+          RELEASE_EXISTS: ${{ steps.release_check.outputs.exists || 'true' }}
         run: |
           node scripts/release/check-publish.mjs decide \
-            --tag-exists "${{ steps.tag_check.outputs.exists }}" \
+            --tag-exists "$TAG_EXISTS" \
+            --tag-sha "$TAG_SHA" \
+            --head-sha "$GITHUB_SHA" \
+            --release-exists "$RELEASE_EXISTS" \
             --marketplace-json "$RUNNER_TEMP/marketplace.json"
 
       - name: Download VSIX from CI
-        if: steps.decide.outputs.publish == 'true'
+        if: steps.decide.outputs.publish == 'true' || steps.decide.outputs.release == 'true'
         uses: actions/download-artifact@v4
         with:
           name: vsix-agent-ci
@@ -148,7 +174,7 @@ jobs:
           git push origin "refs/tags/$TAG"
 
       - name: Create GitHub Release
-        if: steps.decide.outputs.publish == 'true'
+        if: steps.decide.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}

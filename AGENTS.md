@@ -113,8 +113,8 @@
 - 永続ブランチでは作業しない。着手前に `git branch --show-current` で確認し、必要なら `develop` から作業ブランチを作る。例外はドキュメント専用コミットと hotfix のみ（`~/.claude/rules/git-workflow.md`）。
 - コミット前の 3 点確認（ブランチ / `git status` / `git diff --cached`）を必ず行い、身に覚えのない差分があれば中断する。
 - 広域 add 禁止（`git add .` / `-A` / `--all` / `commit -a`）。ファイル名を明示する。
-- コミットメッセージは Conventional Commits（`build` / `chore` / `ci` / `docs` / `feat` / `fix` / `perf` / `refactor` / `revert` / `style` / `test` ＋固有型 `a11y` / `security`。一覧外の型は使わない）。
-- リモート push・本番リリース・破壊的操作（`reset --hard` / `checkout`（作業ツリー上書き）/ `clean -f` / `branch -D` / `push --force` 系）はユーザーの明示指示があるまで行わない。
-- リモートへの push と本番リリースは、ユーザーの明示指示か `production-release` スキル（`.claude/skills/production-release/SKILL.md`）でだけ行う。「develop にマージ」の指示はローカルのマージまでとする。
+- コミットメッセージは Conventional Commits（`build` / `chore` / `ci` / `docs` / `feat` / `fix` / `perf` / `refactor` / `revert` / `style` / `test` ＋固有型 `a11y` / `security`。一覧外の型は使わない）。リリースコミットだけは `release: agent vX.Y.Z` とする（`~/.claude/rules/git-workflow.md`）。
+- リモート push・本番リリース・破壊的操作（`reset --hard` / `checkout`（作業ツリー上書き）/ `clean -f` / `branch -D` / `push --force` 系）はユーザーの明示指示があるまで行わない。「develop にマージ」の指示はローカルのマージまでとする。
+- 本番リリースは、ユーザーのリリース指示を受けて `production-release` スキル（`.claude/skills/production-release/SKILL.md`）で行う。スキルの起動だけでは承認にならない。
 - Marketplace への公開は、`main` への push で CI（`.github/workflows/ci.yml` の `publish-agent`）が行う。手元から公開するのは、CI を直せず人の承認を得たときだけにする。同じ版のタグ `agent-v<version>` があるか、Marketplace に同じ版があれば公開しない（判定は `scripts/release/decidePublish.mjs`）。
 - anytime-markdown に agent 拡張と `publish-agent` ジョブが残っている間は、両方で別々に版を上げない。

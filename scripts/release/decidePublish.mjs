@@ -3,6 +3,8 @@
 const TAG_PREFIX = 'agent-v';
 // Why not prerelease（2.3.1-beta.1 など）: Marketplace は prerelease の識別子を受け付けない。
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+// Marketplace の一覧は、過去の版の形（接尾辞つきなど）まで拒まない。版の形でない文字列だけを拒む。
+const MARKETPLACE_VERSION_PATTERN = /^\d+\.\d+\.\d+/;
 
 /**
  * @param {unknown} version
@@ -32,7 +34,7 @@ export function parseMarketplaceVersions(json) {
   const versions = parsed?.versions;
   if (!Array.isArray(versions) || versions.length === 0) return null;
   const names = versions.map((v) => v?.version);
-  return names.every((n) => typeof n === 'string') ? names : null;
+  return names.every((n) => typeof n === 'string' && MARKETPLACE_VERSION_PATTERN.test(n)) ? names : null;
 }
 
 /**
@@ -51,4 +53,16 @@ export function decidePublish({ version, tagExists, marketplaceVersions }) {
     return { publish: false, reason: 'already-on-marketplace', warn: true };
   }
   return { publish: true, reason: 'new-version', warn: false };
+}
+
+/**
+ * GitHub Release を作るかどうか。公開した場合に加えて、タグの push の後で Release の作成だけが
+ * 失敗した実行を再実行で復旧できるよう、タグがこのコミットを指し Release が無い場合も作る。
+ * @param {{ publish: boolean, tagExists: boolean, tagSha: string | null, headSha: string, releaseExists: boolean }} input
+ * @returns {boolean}
+ */
+export function decideRelease({ publish, tagExists, tagSha, headSha, releaseExists }) {
+  if (publish) return true;
+  if (!tagExists || releaseExists) return false;
+  return Boolean(tagSha) && Boolean(headSha) && tagSha === headSha;
 }

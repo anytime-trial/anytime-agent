@@ -1,6 +1,6 @@
 ---
 name: production-release
-description: Anytime Agent 拡張の本番リリース手順。「リリース」「本番リリース」「拡張機能をリリース」「Marketplace に公開」「バージョンを上げてリリース」「vsix を作成」などの指示で使用する。
+description: Anytime Agent 拡張の本番リリース手順。「リリース」「本番リリース」「拡張機能をリリース」「Marketplace に公開」「バージョンを上げてリリース」などの指示で使用する。VSIX を手元で作るだけの依頼には使わない（`scripts/vscode-extension/build-agent.sh` で足りる）。
 ---
 
 # Anytime Agent 本番リリース
@@ -13,7 +13,8 @@ Anytime Agent 拡張（`anytime-trial.anytime-agent`）を Marketplace へ公開
 
 - メインの既定モデルで実施する。高コストのモデルへ切り替わっていれば、既定へ戻してから始める。作業の中心はコマンド実行と結果の突合で、モデルを上げても検出力は変わらない。
 - 失敗の調査など判断が要る局面で、effort を一時的に上げてよい。
-- リリースの指示そのものを、本手順の push（段 8）と PR のマージ（段 9）の承認とみなす。他の push・破壊的操作には及ばない。
+- 「リリースして」「公開して」と明示した指示を、本手順の push（段 8）と PR のマージ（段 9）の承認とみなす。VSIX の作成や版上げだけの依頼、スキルの起動そのものは承認にならない。他の push・破壊的操作にも及ばない。
+- 段 8 の push の前に、ブランチ・版・コミットの SHA を人へ示す。
 
 ## 手順
 
@@ -22,9 +23,12 @@ Anytime Agent 拡張（`anytime-trial.anytime-agent`）を Marketplace へ公開
 ```bash
 git branch --show-current   # develop であること
 git status                  # 未コミットの変更が無いこと
+git fetch origin main       # main は GitHub 上のマージで進む。以降は origin/main を基準にする
 git pull origin develop     # 最新にする（origin に develop が無ければ段 8 の push で作られる）
+git switch -c feature/release-agent-v<version>   # 版と CHANGELOG はこの作業ブランチで直す
 ```
 
+- 永続ブランチへ直接コミットしない。版上げも例外ではなく、ゲートの脱出口（`ANYTIME_ALLOW_PERSISTENT_BRANCH_COMMIT`）は使わない。
 - 未コミットの変更があれば、コミット・退避・破棄のどれにするかを人へ聞く。
 - **切り出し元の版を確かめる。** anytime-markdown に agent 拡張と `publish-agent` ジョブが残っている間は、両方で別々に版を上げない。
 
@@ -53,7 +57,7 @@ git pull origin develop     # 最新にする（origin に develop が無けれ�
 
 - `## [Unreleased]` の下の項目を `## [x.y.z] - YYYY-MM-DD` の節へ移し、`## [Unreleased]` は空で残す。
 - 節の見出しは、英語が Added / Changed / Fixed / Removed / Security、日本語が 追加 / 変更 / 修正 / 削除 / セキュリティ。
-- `git log main..develop --oneline` と突き合わせ、利用者に見える変更の書き漏れを足す。内容を人に確認してもらう。
+- `git log origin/main..develop --oneline` と突き合わせ、利用者に見える変更の書き漏れを足す。内容を人に確認してもらう。
 
 ### 段 4: セキュリティ監査
 
@@ -68,15 +72,25 @@ critical / high があれば、該当パッケージの更新を人に承認し�
 ワークスペースごとに実行する。まとめて流すと、どこで落ちたかが分かりにくい。`HOME` は一時フォルダへ向ける（拡張のテストが `~/.claude` へフックを登録する経路を通るため）。
 
 ```bash
-export HOME="$(mktemp -d)"
-npm run test:release
-for ws in $(node -p "require('./package.json').workspaces.join(' ')"); do
-  echo "== $ws"; npm test -w "$ws" || break
-done
-test ! -e "$HOME/.claude" && test ! -e "$HOME/.vscode-server"   # 保護領域への副作用が無いこと
-npm run package
+(
+  export HOME="$(mktemp -d)"
+  npm run test:release || exit 1
+  for ws in $(node -p "require('./package.json').workspaces.join(' ')"); do
+    echo "== $ws"
+    npm test -w "$ws" || exit 1
+  done
+  # 保護領域への副作用が無いこと
+  if [ -e "$HOME/.claude" ] || [ -e "$HOME/.vscode-server" ]; then
+    echo "protected-path side effect under isolated HOME" >&2
+    exit 1
+  fi
+  npm run package || exit 1
+)
+echo "exit=$?"   # 0 以外なら段 6 へ進まない
 ```
 
+- サブシェルで囲むのは、一時フォルダの `HOME` を後の `git`・`gh` へ持ち越さないためである。
+- 各行に `|| exit 1` を付けるのは、失敗で確実に止めるためである。`set -e` は、ブロックが `&&` や `if` の中で実行されると効かない。
 - 型検査は ts-jest だけが行う。テストを省いてビルドだけで済ませない。
 - 失敗したら原因を直す。テストを書き換えて通さない。
 
@@ -106,28 +120,36 @@ bash scripts/vscode-extension/build-agent.sh
 - CLI は `@vscode/vsce` を exact 固定で呼ぶ。別名の `vsce` は凍結された非推奨パッケージで、公開がタイムアウトする。
 - 版の正は `ci.yml` の `env.VSCE_SPEC`。`build-agent.sh` の既定値と同じにする。上げるときは両方を同時に直す。
 
-### 段 8: コミット・push
+### 段 8: コミット・マージ・push
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
+git branch --show-current     # feature/release-agent-v<version> であること
 git status --porcelain
 git add package.json package-lock.json packages/vscode-agent-extension/package.json \
   packages/vscode-agent-extension/CHANGELOG.md packages/vscode-agent-extension/CHANGELOG.ja.md
 git diff --cached --stat      # 上の 5 ファイルだけであること
 git commit -m "release: agent v<version>"
+# ここでマージ前レビュー（pr-review-toolkit:code-reviewer）を行い、error / warn を直す
+git switch develop
+git merge --no-ff feature/release-agent-v<version>
+git branch -d feature/release-agent-v<version>
+RELEASE_SHA="$(git rev-parse HEAD)"   # 以降の CI の確認とマージは、この SHA で絞る
 git push origin develop
 ```
 
-- `develop` への直コミットはゲート（`destructive-guard.sh`）が止める。ステージした 5 ファイルを人へ示し、確認を得てから `ANYTIME_ALLOW_PERSISTENT_BRANCH_COMMIT=1` を先頭に付けて実行する。5 ファイル以外が混ざっていたら使わない。
+- マージ前レビューは省かない。対象は 5 ファイルで、版の食い違いと CHANGELOG の英日の差を見てもらう。
 - 身に覚えのない変更が `git status` に出たら、コミットせず止めて確認する。
 - push が拒まれたら `git pull --rebase origin develop` のあと、段 5 からやり直す。
 
 ### 段 8.5: CI 検証ゲート
 
 ```bash
-gh run list --branch develop --limit 1
+gh run list --commit "$RELEASE_SHA" --event push
 gh run watch <run-id> --exit-status
 ```
+
+- `--commit` で絞るのは、直近の 1 件が今回の push の実行とは限らないためである。0 件なら登録を待って取り直す。
 
 失敗したら原因を直し、**段 5 からやり直す**。
 
@@ -138,12 +160,13 @@ gh run watch <run-id> --exit-status
 ```bash
 gh pr create --base main --head develop --title "release: agent v<version>" --body "agent v<version> リリース"
 gh pr checks <番号> --watch
-gh pr merge <番号> --merge
+gh pr merge <番号> --merge --match-head-commit "$RELEASE_SHA"
 ```
 
+- `--match-head-commit` は、検証した後で `develop` に別の変更が入っていたらマージを拒む。拒まれたら段 5 からやり直す。
 - `main` 向け PR の CI は `npm audit` も回す。全部通ってからマージする。
 - squash と rebase は使わない。`develop` と `main` の履歴が分かれ、次の PR が競合する。
-- 競合したら、`develop` で `git merge main` して解決し、段 5 からやり直す。
+- 競合したら、`git fetch origin main` のあと、`develop` から切った作業ブランチで `git merge origin/main` して解決する。`develop` へマージし、段 5 からやり直す。
 
 マージ後、`main` への push で CI が次を行う。
 
@@ -154,9 +177,11 @@ gh pr merge <番号> --merge
 ### 段 10: 公開確認
 
 ```bash
-gh run list --branch main --limit 1
-gh run view <run-id> --log | grep -E "publish=|reason="
+MERGE_SHA="$(gh pr view <番号> --json mergeCommit --jq .mergeCommit.oid)"
+gh run list --commit "$MERGE_SHA" --event push
+gh run view <run-id> --log | grep -E "publish=|reason=|release="
 git ls-remote --tags origin "agent-v<version>"
+gh release view "agent-v<version>"
 npx @vscode/vsce@3.9.2 show anytime-trial.anytime-agent --json | grep -m1 '"version"'
 ```
 
@@ -174,11 +199,12 @@ npx @vscode/vsce@3.9.2 show anytime-trial.anytime-agent --json | grep -m1 '"vers
 
 | 状況 | 対処 |
 | --- | --- |
-| 公開のステップが 401 / 403 | `VSCE_PAT` が未登録か期限切れ。人が登録し直してから、失敗したジョブを再実行する |
+| 公開のステップが 401 / 403 | `VSCE_PAT` が未登録か期限切れ。人が登録し直してから、失敗したジョブを再実行する。`main` の VSIX は 30 日残る。過ぎていたら全ジョブを再実行する |
+| タグはできたが GitHub Release が無い | 失敗したジョブを再実行する。タグがそのコミットを指していれば、Release だけを作る（`release=true`） |
 | 判定のステップが失敗（Marketplace の照会） | 時間を置いて再実行する。照会できないまま公開しない作りである |
 | 公開済みでタグが無い（公開の後で失敗した） | 公開されたコミットを確かめたうえで、人の承認を得てタグと Release を手で作る: `git tag agent-v<version> <コミット>` → `git push origin refs/tags/agent-v<version>` → `gh release create agent-v<version> <vsix> --generate-notes --verify-tag` |
-| 公開前に CI が失敗 | `develop` で直し、段 5 からやり直す。版は上げ直さない |
-| 公開後に不具合が分かった | `develop` で直し、パッチの版を上げて出し直す。急ぐときは、人が Marketplace の管理画面で該当の版を取り下げる |
+| 公開前に CI が失敗 | `develop` から切った作業ブランチで直して `develop` へマージし、段 5 からやり直す。版は上げ直さない |
+| 公開後に不具合が分かった | 作業ブランチで直して `develop` へマージし、パッチの版を上げて出し直す。急ぐときは、人が Marketplace の管理画面で該当の版を取り下げる |
 
 手で公開するのは、CI を直せないときだけにする。人の承認を得て、`ci` ジョブの artifact `vsix-agent-ci` を取り、`npx @vscode/vsce@3.9.2 publish --packagePath <vsix>` を実行する（`VSCE_PAT` を環境変数で渡す）。手元で作り直した VSIX は使わない。
 
@@ -200,8 +226,8 @@ npx @vscode/vsce@3.9.2 show anytime-trial.anytime-agent --json | grep -m1 '"vers
 [ ] npm run package が通過
 [ ] 新機能のテスト仕様書を人が確認し、docsRoot にコミットした（新機能が無ければ対象外）
 [ ] VSIX を作り、手元の VS Code へ入れた
-[ ] release コミットを develop へ push し、CI が通過
-[ ] develop → main の PR をマージした
+[ ] release コミットを作業ブランチで作って develop へマージ・push し、その SHA の CI が通過
+[ ] develop → main の PR を、検証した SHA のままマージした
 [ ] main の CI が成功し、reason=new-version で公開された
 [ ] タグ agent-v<version> と GitHub Release がある
 [ ] 完了を log.md に書き、共有 3 パッケージの未反映があれば報告した

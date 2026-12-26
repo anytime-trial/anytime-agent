@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { decidePublish, parseMarketplaceVersions, tagNameFor } from './decidePublish.mjs';
+import { decidePublish, decideRelease, parseMarketplaceVersions, tagNameFor } from './decidePublish.mjs';
 
 test('tagNameFor: 版から agent-v 接頭辞のタグ名を作る', () => {
   assert.equal(tagNameFor('2.3.1'), 'agent-v2.3.1');
@@ -61,4 +61,35 @@ test('parseMarketplaceVersions: JSON でない・versions が配列でない・�
 
 test('parseMarketplaceVersions: version が文字列でない要素があれば null を返す', () => {
   assert.equal(parseMarketplaceVersions(JSON.stringify({ versions: [{ version: '2.3.0' }, {}] })), null);
+});
+
+test('parseMarketplaceVersions: 版の形でない文字列（空文字など）が混ざれば null を返す', () => {
+  for (const bad of ['', ' ', 'latest', '2.3']) {
+    assert.equal(parseMarketplaceVersions(JSON.stringify({ versions: [{ version: '2.3.0' }, { version: bad }] })), null);
+  }
+});
+
+test('decideRelease: 公開したら GitHub Release を作る', () => {
+  const input = { publish: true, tagExists: false, tagSha: null, headSha: 'aaa', releaseExists: false };
+  assert.equal(decideRelease(input), true);
+});
+
+test('decideRelease: タグがこのコミットを指し Release が無ければ、作り直す', () => {
+  const input = { publish: false, tagExists: true, tagSha: 'aaa', headSha: 'aaa', releaseExists: false };
+  assert.equal(decideRelease(input), true);
+});
+
+test('decideRelease: Release が既にあれば作らない', () => {
+  const input = { publish: false, tagExists: true, tagSha: 'aaa', headSha: 'aaa', releaseExists: true };
+  assert.equal(decideRelease(input), false);
+});
+
+test('decideRelease: タグが別のコミットを指していれば作らない', () => {
+  const input = { publish: false, tagExists: true, tagSha: 'bbb', headSha: 'aaa', releaseExists: false };
+  assert.equal(decideRelease(input), false);
+});
+
+test('decideRelease: タグもコミットも分からなければ作らない', () => {
+  assert.equal(decideRelease({ publish: false, tagExists: true, tagSha: '', headSha: '', releaseExists: false }), false);
+  assert.equal(decideRelease({ publish: false, tagExists: false, tagSha: null, headSha: 'aaa', releaseExists: false }), false);
 });
