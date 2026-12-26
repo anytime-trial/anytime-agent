@@ -216,13 +216,13 @@ function collectChecks({ workspaceRoot, docsRoot, skillDir }) {
     detail: inRepo ? (hasDevelop ? 'git リポジトリ・develop ブランチあり' : 'develop ブランチ無し') : 'git リポジトリ外',
   });
 
-  const docsDirs = ['proposal', 'plan', 'spec', 'review'];
+  const docsDirs = ['proposal', 'plan', 'spec'];
   const missingDocs = docsRoot ? docsDirs.filter((d) => !fs.existsSync(path.join(docsRoot, d))) : docsDirs;
   let docsRootDetail;
   if (!docsRoot) {
     docsRootDetail = 'docsRoot 未解決（CLAUDE.md の「- docsRoot: <path>」定義か --docs-root 指定が必要）';
   } else if (missingDocs.length === 0) {
-    docsRootDetail = `${docsRoot} 配下 4 dir あり`;
+    docsRootDetail = `${docsRoot} 配下 ${docsDirs.length} dir あり`;
   } else {
     docsRootDetail = `欠落: ${missingDocs.join(', ')}`;
   }

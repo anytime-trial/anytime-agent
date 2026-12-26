@@ -71,7 +71,7 @@
    - `origin/develop` がある（`git branch -a` で確かめる）: `git branch develop origin/develop`
    - どこにも無い: `git branch develop <既定ブランチ>`
 5. `develop` から作業ブランチを切り、段 B 以降はそこで適用する。
-6. docsRoot に `proposal/`・`plan/`・`spec/`・`review/` を作る（事前チェックの必須）。共有するなら `.gitkeep` を置く。空のフォルダは git に残らないためである。
+6. docsRoot に `proposal/`・`plan/`・`spec/` を作る（事前チェックの必須）。共有するなら `.gitkeep` を置く。空のフォルダは git に残らないためである。
 
 ### 段 B: 指示ファイル
 

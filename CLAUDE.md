@@ -9,7 +9,7 @@
 ## ドキュメント保存先（docsRoot）
 
 - docsRoot: /Shared/anytime-markdown-docs
-- spec / proposal / plan / review / report は docsRoot 配下へ出力する（コード repo 内に置かない）。
+- spec / proposal / plan / report は docsRoot 配下へ出力する（コード repo 内に置かない）。レビューの指摘はタスクの log.md に書く。
 - スキル・ドキュメント内の `<docsRoot>` は本節の値に読み替える。スキル本文へ絶対パスを直接書かない。`anytime-dev-cycle` の preflight.cjs は本節の `- docsRoot:` 行を自動解決する。
 
 ## What 承認
