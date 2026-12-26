@@ -182,7 +182,7 @@ gh run list --commit "$MERGE_SHA" --event push
 gh run view <run-id> --log | grep -E "publish=|reason=|release="
 git ls-remote --tags origin "agent-v<version>"
 gh release view "agent-v<version>"
-npx @vscode/vsce@3.9.2 show anytime-trial.anytime-agent --json | grep -m1 '"version"'
+npx @vscode/vsce@4.1.1 show anytime-trial.anytime-agent --json | grep -m1 '"version"'
 ```
 
 判定の結果（`reason`）の読み方:
@@ -199,21 +199,31 @@ npx @vscode/vsce@3.9.2 show anytime-trial.anytime-agent --json | grep -m1 '"vers
 
 | 状況 | 対処 |
 | --- | --- |
-| 公開のステップが 401 / 403 | `VSCE_PAT` が未登録か期限切れ。人が登録し直してから、失敗したジョブを再実行する。`main` の VSIX は 30 日残る。過ぎていたら全ジョブを再実行する |
+| 公開のステップが認証で失敗 | Trusted Publishing のポリシーが無いか、値が合っていない。下の「Trusted Publishing のポリシー」の 4 項目と突き合わせ、人が直してから、失敗したジョブを再実行する。`main` の VSIX は 30 日残る。過ぎていたら全ジョブを再実行する |
+| 公開のステップが途中で失敗 | ジョブごと再実行する。OIDC のトークンは 1 回しか交換できず、Marketplace の資格情報は 15 分で切れる |
 | タグはできたが GitHub Release が無い | 失敗したジョブを再実行する。タグがそのコミットを指していれば、Release だけを作る（`release=true`） |
 | 判定のステップが失敗（Marketplace の照会） | 時間を置いて再実行する。照会できないまま公開しない作りである |
 | 公開済みでタグが無い（公開の後で失敗した） | 公開されたコミットを確かめたうえで、人の承認を得てタグと Release を手で作る: `git tag agent-v<version> <コミット>` → `git push origin refs/tags/agent-v<version>` → `gh release create agent-v<version> <vsix> --generate-notes --verify-tag` |
 | 公開前に CI が失敗 | `develop` から切った作業ブランチで直して `develop` へマージし、段 5 からやり直す。版は上げ直さない |
 | 公開後に不具合が分かった | 作業ブランチで直して `develop` へマージし、パッチの版を上げて出し直す。急ぐときは、人が Marketplace の管理画面で該当の版を取り下げる |
 
-手で公開するのは、CI を直せないときだけにする。人の承認を得て、`ci` ジョブの artifact `vsix-agent-ci` を取り、`npx @vscode/vsce@3.9.2 publish --packagePath <vsix>` を実行する（`VSCE_PAT` を環境変数で渡す）。手元で作り直した VSIX は使わない。
+再実行は、その実行が始まったときのワークフロー定義で動く。`ci.yml` の公開の手順を直した後は、古い実行を再実行しても直らない。直した `develop` を `main` へマージし直す。
 
-## VSCE_PAT の登録（人が行う）
+手元からは公開しない。Trusted Publishing は GitHub Actions の中でしか使えず、PAT は 2027-01-27 に廃止されるためである。CI を直せないときは、止めて人へ報告する。
 
-1. [Azure DevOps](https://dev.azure.com/) → User Settings → Personal Access Tokens → New Token
-2. Organization: `All accessible organizations`、Scopes: `Marketplace > Manage`
-3. GitHub の anytime-agent リポジトリ → Settings → Secrets and variables → Actions → New repository secret
-4. Name: `VSCE_PAT`、Value: 作ったトークン
+## Trusted Publishing のポリシー（人が行う）
+
+Marketplace への認証は、GitHub Actions の OIDC で行う（`vsce publish --oidc`）。PAT とシークレットは要らない。https://marketplace.visualstudio.com/manage で publisher `anytime-trial` を開き、「Trusted Publishing」に次のポリシーがあることを確かめる。
+
+| 項目 | 値 |
+| --- | --- |
+| Repository owner | `anytime-trial` |
+| Repository | `anytime-agent` |
+| Workflow | `ci.yml` |
+| Environment | 空 |
+
+- 値は完全一致で照合される。`ci.yml` の名前を変えるか、公開ジョブに environment を付けたら、ポリシーも作り直す。
+- `@vscode/vsce` は 4.0.0 以上、Node.js は 22 以上が要る。
 
 ## 完了確認
 
@@ -228,7 +238,7 @@ npx @vscode/vsce@3.9.2 show anytime-trial.anytime-agent --json | grep -m1 '"vers
 [ ] VSIX を作り、手元の VS Code へ入れた
 [ ] release コミットを作業ブランチで作って develop へマージ・push し、その SHA の CI が通過
 [ ] develop → main の PR を、検証した SHA のままマージした
-[ ] main の CI が成功し、reason=new-version で公開された
+[ ] main の CI が成功し、reason=new-version で公開された（認証は Trusted Publishing）
 [ ] タグ agent-v<version> と GitHub Release がある
 [ ] 完了を log.md に書き、共有 3 パッケージの未反映があれば報告した
 ```

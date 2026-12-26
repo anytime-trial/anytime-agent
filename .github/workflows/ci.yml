@@ -13,7 +13,7 @@ concurrency:
 
 # Marketplace CLI の spec。scripts/vscode-extension/build-agent.sh と同じ版を使う。
 env:
-  VSCE_SPEC: "@vscode/vsce@3.9.2"
+  VSCE_SPEC: "@vscode/vsce@4.1.1"
   EXTENSION_ID: "anytime-trial.anytime-agent"
   EXTENSION_DIR: packages/vscode-agent-extension
 
@@ -87,7 +87,7 @@ jobs:
           name: vsix-agent-ci
           path: ${{ env.EXTENSION_DIR }}/*.vsix
           if-no-files-found: error
-          # main は長く残す。VSCE_PAT の登録し直しを待ってから、失敗したジョブだけを再実行できるようにする。
+          # main は長く残す。公開の失敗の原因を直してから、失敗したジョブだけを再実行できるようにする。
           retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 3 }}
 
   # 判定の規則は scripts/release/decidePublish.mjs にある。
@@ -96,8 +96,10 @@ jobs:
     needs: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # contents: write はタグと GitHub Release、id-token: write は Marketplace の Trusted Publishing に使う。
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v5
 
@@ -166,12 +168,12 @@ jobs:
           name: vsix-agent-ci
           path: ${{ env.EXTENSION_DIR }}
 
-      # PAT は環境変数で渡す（vsce が VSCE_PAT を読む）。--pat で渡すとプロセスの引数に残る。
+      # 認証は Trusted Publishing（GitHub Actions の OIDC）。PAT もシークレットも使わない。
+      # Marketplace の publisher 側のポリシーは、このファイル名（ci.yml）に結び付いている。名前を変えるならポリシーも作り直す。
       - name: Publish to Marketplace
         if: steps.decide.outputs.publish == 'true'
         working-directory: ${{ env.EXTENSION_DIR }}
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           vsix="anytime-agent-$VERSION.vsix"
@@ -180,7 +182,7 @@ jobs:
             ls -la
             exit 1
           fi
-          npx "${{ env.VSCE_SPEC }}" publish --packagePath "$vsix"
+          npx "${{ env.VSCE_SPEC }}" publish --oidc --packagePath "$vsix"
 
       - name: Create git tag
         if: steps.decide.outputs.publish == 'true'
