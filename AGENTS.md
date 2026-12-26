@@ -36,7 +36,7 @@
 | 4 | 実装 | 着手前にループ形状（固定手順 / 反復 / 探索）・1 ターンの定義・終了条件・進捗指標を 1 行で宣言。純粋関数の新規作成は TDD。不具合修正は fail するリグレッションテストを先に書き修正後も残す。変更後はテスト・ビルド・`git diff --stat` でスコープ確認 |
 | 5 | 設計書更新・ドリフト検知 | 振る舞い・I/F・画面・データモデルが変わったら `<docsRoot>/spec/` を更新。enum・設定値の変更は兄弟値リテラルで横断 grep し、TS union・nls・設計書のミラーを同時更新 |
 | 6 | マージ前レビュー | error / warn を対処してからマージ（`~/.claude/docs/pre-merge-review.md`）。`npm test` と `npm run package` の両方を回す。高重大度（永続データ・セキュリティ・公開経路・破壊的操作）は実装と別系統モデルの独立レビュー必須 |
-| 7 | マージ | `develop` へローカルマージのみ |
+| 7 | マージ | `develop` へローカルマージのみ。リリースは別指示で、`production-release` スキルに従う |
 
 種別（新機能 / リファクタ / 不具合修正 / typo・deps・docs）ごとの実施・省略工程は同規約 §1.2 のルート表に従う。着手時に「判定種別・実施工程・省略工程と理由・段4 の実行手段」を 1 ブロックで宣言し、黙って省略しない。
 
@@ -90,7 +90,7 @@
 - 次の 2 つは、anytime-markdown とコードを共有せずに同じ規則を持つ。変えるときは相手も変える。
   - 編集状況の読み出し（`packages/agent-core/__tests__/workerStatusContract.test.ts`）。読み手は markdown 拡張。
   - 判断ログ `log.md` の置き場所（`packages/vscode-agent-extension/src/hooks/__tests__/taskRecordsDirContract.test.ts`）。読み手は Trail の取り込み。
-- `.claude/skills/` は拡張が配置する複製で、Git の管理外にある。スキルを直すときは `packages/vscode-agent-extension/skills/` のソースを直す。
+- `.claude/skills/` は拡張が配置する複製で、Git の管理外にある。スキルを直すときは `packages/vscode-agent-extension/skills/` のソースを直す。例外は `.claude/skills/production-release/` で、本リポジトリのリリース手順として Git で管理し、直接直す。
 - `package.nls.json` と `package.nls.ja.json` は同時に直す。
 
 ## 検証コマンド
@@ -99,6 +99,7 @@
 | --- | --- |
 | 全パッケージのテスト | `npm test` |
 | 1 パッケージのテスト | `npx jest <path>`（対象パッケージのフォルダで実行） |
+| リリース用スクリプトのテスト | `npm run test:release` |
 | ビルド | `npm run package` |
 | VSIX の作成と VS Code への導入 | `bash scripts/vscode-extension/build-agent.sh` |
 
@@ -112,6 +113,8 @@
 - 永続ブランチでは作業しない。着手前に `git branch --show-current` で確認し、必要なら `develop` から作業ブランチを作る。例外はドキュメント専用コミットと hotfix のみ（`~/.claude/rules/git-workflow.md`）。
 - コミット前の 3 点確認（ブランチ / `git status` / `git diff --cached`）を必ず行い、身に覚えのない差分があれば中断する。
 - 広域 add 禁止（`git add .` / `-A` / `--all` / `commit -a`）。ファイル名を明示する。
-- コミットメッセージは Conventional Commits（`build` / `chore` / `ci` / `docs` / `feat` / `fix` / `perf` / `refactor` / `revert` / `style` / `test` ＋固有型 `a11y` / `security`。一覧外の型は使わない）。
-- リモート push・本番リリース・破壊的操作（`reset --hard` / `checkout`（作業ツリー上書き）/ `clean -f` / `branch -D` / `push --force` 系）はユーザーの明示指示があるまで行わない。
-- Marketplace への公開は、本リポジトリの CI からは行わない。
+- コミットメッセージは Conventional Commits（`build` / `chore` / `ci` / `docs` / `feat` / `fix` / `perf` / `refactor` / `revert` / `style` / `test` ＋固有型 `a11y` / `security`。一覧外の型は使わない）。リリースコミットだけは `release: agent vX.Y.Z` とする（`~/.claude/rules/git-workflow.md`）。
+- リモート push・本番リリース・破壊的操作（`reset --hard` / `checkout`（作業ツリー上書き）/ `clean -f` / `branch -D` / `push --force` 系）はユーザーの明示指示があるまで行わない。「develop にマージ」の指示はローカルのマージまでとする。
+- 本番リリースは、ユーザーのリリース指示を受けて `production-release` スキル（`.claude/skills/production-release/SKILL.md`）で行う。スキルの起動だけでは承認にならない。
+- Marketplace への公開は、`main` への push で CI（`.github/workflows/ci.yml` の `publish-agent`）が行う。手元から公開するのは、CI を直せず人の承認を得たときだけにする。同じ版のタグ `agent-v<version>` があるか、Marketplace に同じ版があれば公開しない（判定は `scripts/release/decidePublish.mjs`）。
+- anytime-markdown に agent 拡張と `publish-agent` ジョブが残っている間は、両方で別々に版を上げない。

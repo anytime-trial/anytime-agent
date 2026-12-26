@@ -1,18 +1,24 @@
-name: CI
+name: CI / Publish VS Code Extension
 
 on:
   push:
-    branches: [main]
+    branches: [develop, main]
   pull_request:
-    branches: [main]
+    branches: [develop, main]
 
+# main は取り消さない。公開の途中で止まると、Marketplace には出たがタグが無い状態になる。
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Marketplace CLI の spec。scripts/vscode-extension/build-agent.sh と同じ版を使う。
 env:
   VSCE_SPEC: "@vscode/vsce@3.9.2"
+  EXTENSION_ID: "anytime-trial.anytime-agent"
+  EXTENSION_DIR: packages/vscode-agent-extension
+
+permissions:
+  contents: read
 
 jobs:
   ci:
@@ -30,6 +36,13 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Security audit
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: npm audit --audit-level=high
+
+      - name: Run release script tests
+        run: npm run test:release
 
       # ~/.claude へフックを登録するテストを含むため、HOME を使い捨てにする。
       - name: Run tests (isolated HOME)
@@ -49,11 +62,125 @@ jobs:
 
       - name: Package agent VSIX
         run: npx "${{ env.VSCE_SPEC }}" package --no-dependencies
-        working-directory: packages/vscode-agent-extension
+        working-directory: ${{ env.EXTENSION_DIR }}
 
       - name: Upload agent VSIX artifact
         uses: actions/upload-artifact@v4
         with:
           name: vsix-agent-ci
-          path: packages/vscode-agent-extension/*.vsix
-          retention-days: 3
+          path: ${{ env.EXTENSION_DIR }}/*.vsix
+          if-no-files-found: error
+          # main は長く残す。VSCE_PAT の登録し直しを待ってから、失敗したジョブだけを再実行できるようにする。
+          retention-days: ${{ github.ref == 'refs/heads/main' && 30 || 3 }}
+
+  # 判定の規則は scripts/release/decidePublish.mjs にある。
+  publish-agent:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.node-version'
+
+      - name: Resolve version and tag
+        id: version
+        run: node scripts/release/check-publish.mjs tag
+
+      # ls-remote は一致なしを 2 で返す。それ以外の失敗を「タグなし」と読まない。
+      - name: Check if tag already exists
+        id: tag_check
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          status=0
+          line="$(git ls-remote --exit-code --tags origin "refs/tags/$TAG")" || status=$?
+          case "$status" in
+            0)
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "sha=${line%%[[:space:]]*}" >> "$GITHUB_OUTPUT"
+              ;;
+            2) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::git ls-remote failed with status $status"; exit 1 ;;
+          esac
+
+      - name: Query Marketplace versions
+        if: steps.tag_check.outputs.exists == 'false'
+        run: npx "${{ env.VSCE_SPEC }}" show "$EXTENSION_ID" --json > "$RUNNER_TEMP/marketplace.json"
+
+      # タグの push の後で Release の作成だけが失敗した実行を、再実行で復旧するために調べる。
+      # 照会の失敗を「無い」と読んでも、作成が重複で失敗するだけで、公開には影響しない。
+      - name: Check if GitHub Release exists
+        id: release_check
+        if: steps.tag_check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decide whether to publish
+        id: decide
+        env:
+          TAG_EXISTS: ${{ steps.tag_check.outputs.exists }}
+          TAG_SHA: ${{ steps.tag_check.outputs.sha }}
+          RELEASE_EXISTS: ${{ steps.release_check.outputs.exists || 'true' }}
+        run: |
+          node scripts/release/check-publish.mjs decide \
+            --tag-exists "$TAG_EXISTS" \
+            --tag-sha "$TAG_SHA" \
+            --head-sha "$GITHUB_SHA" \
+            --release-exists "$RELEASE_EXISTS" \
+            --marketplace-json "$RUNNER_TEMP/marketplace.json"
+
+      - name: Download VSIX from CI
+        if: steps.decide.outputs.publish == 'true' || steps.decide.outputs.release == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: vsix-agent-ci
+          path: ${{ env.EXTENSION_DIR }}
+
+      # PAT は環境変数で渡す（vsce が VSCE_PAT を読む）。--pat で渡すとプロセスの引数に残る。
+      - name: Publish to Marketplace
+        if: steps.decide.outputs.publish == 'true'
+        working-directory: ${{ env.EXTENSION_DIR }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          vsix="anytime-agent-$VERSION.vsix"
+          if [ ! -f "$vsix" ]; then
+            echo "::error::$vsix not found in the CI artifact"
+            ls -la
+            exit 1
+          fi
+          npx "${{ env.VSCE_SPEC }}" publish --packagePath "$vsix"
+
+      - name: Create git tag
+        if: steps.decide.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: Create GitHub Release
+        if: steps.decide.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" "$EXTENSION_DIR/anytime-agent-$VERSION.vsix" \
+            --title "Anytime Agent $TAG" \
+            --generate-notes \
+            --verify-tag
