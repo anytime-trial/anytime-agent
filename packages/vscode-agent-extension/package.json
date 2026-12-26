@@ -429,7 +429,7 @@
   "dependencies": {
     "@anytime-markdown/agent-core": "*",
     "@anytime-trial/process-core": "0.1.0",
-    "@anytime-markdown/vscode-common": "*"
+    "@anytime-trial/vscode-common": "0.1.3"
   },
   "devDependencies": {
     "@types/jest": "30.0.0",

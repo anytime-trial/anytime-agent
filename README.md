@@ -6,18 +6,14 @@ VS Code 拡張 **Anytime Agent**（`anytime-trial.anytime-agent`）のリポジ�
 
 ## 構成
 
-npm workspace で 4 パッケージを持つ。
+npm workspace で 2 パッケージを持つ。
 
 | パッケージ | 内容 |
 | --- | --- |
 | `packages/vscode-agent-extension` | 拡張本体と、同梱するスキル（`skills/`） |
 | `packages/agent-core` | 拡張のロジック（状態ワーカー・記憶層・airspace） |
-| `packages/section-lock-core` | セクションロックの判定 |
-| `packages/vscode-common` | 日時整形・スキル配布・atomic write |
 
-`section-lock-core`・`vscode-common` は、[anytime-markdown](https://github.com/anytime-trial/anytime-markdown) にある同名パッケージの複製である。片方を直したら、もう片方へ手で反映する。
-
-git 実行ファイルの解決は、anytime-markdown が npm へ公開している `@anytime-trial/process-core` を使う。
+git 実行ファイルの解決、セクションロックの判定、日時整形・スキル配布・atomic write は、[anytime-markdown](https://github.com/anytime-trial/anytime-markdown) が npm へ公開している `@anytime-trial/process-core`・`@anytime-trial/section-lock-core`・`@anytime-trial/vscode-common` を使う。
 
 ## 開発
 
@@ -47,7 +43,7 @@ devcontainer を使わない場合、Node.js は `.node-version` の版を使う
 ```bash
 npm ci
 npm test            # 全パッケージの jest
-npm run package     # vscode-common をビルドし、拡張を webpack する
+npm run package     # 拡張を webpack する
 bash scripts/vscode-extension/build-agent.sh   # VSIX を作り、開いている VS Code へ入れる
 ```
 

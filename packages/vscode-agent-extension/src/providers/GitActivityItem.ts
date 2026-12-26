@@ -1,5 +1,5 @@
 import type { GitActivityRow, WorkSnapshot } from '@anytime-markdown/agent-core';
-import { formatLocalTime } from '@anytime-markdown/vscode-common';
+import { formatLocalTime } from '@anytime-trial/vscode-common';
 import * as vscode from 'vscode';
 
 import type { TimelineDateGroup } from './gitActivityModel';

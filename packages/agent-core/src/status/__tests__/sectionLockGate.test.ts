@@ -6,7 +6,7 @@ import {
   listSections,
   upsertLockedSection,
   type LockedSectionEntry,
-} from '@anytime-markdown/section-lock-core';
+} from '@anytime-trial/section-lock-core';
 import { evaluateSectionLockGate } from '../sectionLockGate';
 
 const DOC = [
