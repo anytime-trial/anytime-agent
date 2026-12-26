@@ -9,6 +9,10 @@ coverage/
 !.env*.example
 .anytime
 .claude/*
+# リリース手順スキルだけを追跡する。他のスキルは拡張が配置する複製で、管理外のままにする。
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/production-release/
 .vscode
 .worktrees
 .serena
