@@ -174,9 +174,10 @@ describe('setupClaudeHooks', () => {
 
     const mjs = readScript('agent-status-report.mjs');
     // /proc 祖先 walk（airspace の findClaudePid と同じ comm 前方一致判定）
-    expect(mjs).toContain('function resolvePids()');
+    expect(mjs).toContain('function resolvePids(sessionId)');
     expect(mjs).toContain("comm.startsWith('claude')");
     // edit 系 / bash 系の POST body に pid / terminalPid を含める
+    expect(mjs.match(/const pids = resolvePids\(sid\);/g)).toHaveLength(2);
     expect(mjs).toContain('pid: pids ? pids.pid : undefined');
     expect(mjs).toContain('terminalPid: pids ? pids.terminalPid : undefined');
   });
@@ -246,10 +247,258 @@ describe('setupClaudeHooks', () => {
       setupClaudeHooks(tmpWorkspace);
       const mjs = readScript('agent-status-report.mjs');
       expect(mjs).toContain("const HAS_PROCFS = fs.existsSync('/proc/self/stat');");
-      const resolvePids = mjs.slice(mjs.indexOf('function resolvePids()'));
-      expect(resolvePids).toMatch(/^function resolvePids\(\) \{\n\s+if \(!HAS_PROCFS\) return null;/);
+      const resolvePids = mjs.slice(mjs.indexOf('function resolvePids(sessionId)'));
+      expect(resolvePids).toMatch(/^function resolvePids\(sessionId\) \{\n  if \(!HAS_PROCFS\) \{[\s\S]*?\n    return null;\n  \}\n  let current = process\.pid;/);
       // 祖先のプロセスを探す前に抜ける（探すと airspace.cjs が pid ごとに警告を出す）
       expect(mjs).toMatch(/if \(!HAS_PROCFS\) return null;\n\s+const claudePid = api\.findClaudePid\(process\.pid\);/);
+    });
+  });
+
+  describe('agent-status-report.mjs の Windows・macOS PID 解決', () => {
+    type Row = { pid: number; ppid: number; name: string; commandLine: string };
+    type SessionPids = { pid: number; terminalPid?: number };
+    type CacheOptions = {
+      sessionId: string;
+      platform: string;
+      cacheDir: string;
+      startPid: number;
+      now: number;
+      listProcesses: (platform: string) => Row[];
+      isAlive: (pid: number) => boolean;
+      debug: boolean;
+    };
+    type PidFunctions = {
+      parsePsTable: (input: string) => Row[];
+      parseWinProcessJson: (input: string) => Row[];
+      findSessionPids: (rows: Row[], startPid: number, platform: string) => SessionPids | null;
+      resolvePidsCached: (opts: CacheOptions) => SessionPids | null;
+    };
+
+    function loadPidFunctions(warn = jest.fn()): PidFunctions {
+      const { setupClaudeHooks } = loadModule();
+      setupClaudeHooks(tmpWorkspace);
+      const mjs = readScript('agent-status-report.mjs');
+      const start = mjs.indexOf('const PID_FAILURE_TTL_MS ');
+      const end = mjs.indexOf('function resolvePids(sessionId)', start);
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(end).toBeGreaterThan(start);
+      const sessionPattern = mjs.match(/^const SESSION_ID_PATTERN = .+;$/m)?.[0];
+      expect(sessionPattern).toBeDefined();
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval
+      return new Function('fs', 'path', 'warn', 'randomUUID', sessionPattern + '\n' + mjs.slice(start, end)
+        + '\nreturn { parsePsTable, parseWinProcessJson, findSessionPids, resolvePidsCached };')(
+        fs, path, warn, require('node:crypto').randomUUID,
+      );
+    }
+
+    const row = (pid: number, ppid: number, name: string, commandLine = ''): Row =>
+      ({ pid, ppid, name, commandLine });
+    const directWindows = [
+      row(10, 1, 'Code.exe'), row(20, 10, 'pwsh.exe'),
+      row(50, 20, 'claude.exe'), row(70, 50, 'node.exe'),
+    ];
+
+    test('ps の空白を含むパスから名前を取り出し、空行と不正な行を除く', () => {
+      const { parsePsTable } = loadPidFunctions();
+      expect(parsePsTable([
+        ' 10  1 /Applications/Visual Studio Code.app/Contents/Code Helper',
+        '', 'xx 10 claude', '50 xx claude', '99 50', ' 50 10 /opt/bin/claude',
+      ].join('\n'))).toEqual([row(10, 1, 'Code Helper'), row(50, 10, 'claude')]);
+    });
+
+    test('PowerShell の配列、単体オブジェクト、BOM、null のコマンドラインを扱う', () => {
+      const { parseWinProcessJson } = loadPidFunctions();
+      const shell = { ProcessId: 20, ParentProcessId: 10, Name: 'pwsh.exe', CommandLine: null };
+      const cli = { ProcessId: 50, ParentProcessId: 20, Name: 'claude.exe', CommandLine: 'claude.exe --debug' };
+      expect(parseWinProcessJson('\uFEFF' + JSON.stringify([shell, cli]))).toEqual([
+        row(20, 10, 'pwsh.exe'), row(50, 20, 'claude.exe', cli.CommandLine),
+      ]);
+      expect(parseWinProcessJson(JSON.stringify(shell))).toEqual([row(20, 10, 'pwsh.exe')]);
+    });
+
+    test.each(['{', 'null', '{}', '[42]'])('壊れた PowerShell 出力 %s は空配列にする', (input) => {
+      expect(loadPidFunctions().parseWinProcessJson(input)).toEqual([]);
+    });
+
+    test('形の違う行だけを捨て、残りの行は使う', () => {
+      const { parseWinProcessJson } = loadPidFunctions();
+      const input = JSON.stringify([
+        42,
+        { ProcessId: 30, ParentProcessId: 10, Name: null, CommandLine: null },
+        { ProcessId: 20, ParentProcessId: 10, Name: 'pwsh.exe', CommandLine: 7 },
+      ]);
+      expect(parseWinProcessJson(input)).toEqual([row(20, 10, 'pwsh.exe')]);
+    });
+
+    test('Windows では Claude の上に連なる中継とシェルから最上位のシェルを選ぶ', () => {
+      const { findSessionPids } = loadPidFunctions();
+      const rows = [
+        row(10, 1, 'Code.exe'), row(20, 10, 'PWSH.EXE'), row(30, 20, 'cmd.exe'),
+        row(40, 30, 'node.exe'), row(50, 40, 'Claude.exe'), row(60, 50, 'bash.exe'),
+        row(70, 60, 'node.exe'),
+      ];
+      expect(findSessionPids(rows, 70, 'win32')).toEqual({ pid: 50, terminalPid: 20 });
+    });
+
+    test('Windows で Claude 名の祖先が無ければ CLI を起動した最寄りの node.exe を選ぶ', () => {
+      const { findSessionPids } = loadPidFunctions();
+      const rows = [
+        row(10, 1, 'Code.exe'), row(20, 10, 'pwsh.exe'),
+        row(50, 20, 'node.exe', 'node C:\\bin\\claude-code\\cli.js'),
+        row(60, 50, 'cmd.exe'), row(70, 60, 'node.exe', 'node @anthropic-ai/claude-code'),
+      ];
+      expect(findSessionPids(rows, 70, 'win32')).toEqual({ pid: 50, terminalPid: 20 });
+      expect(findSessionPids(rows, 70, 'darwin')).toBeNull();
+    });
+
+    test('最寄りの Claude 名の祖先を node.exe の候補より優先する', () => {
+      const { findSessionPids } = loadPidFunctions();
+      const rows = [...directWindows.slice(0, -1), row(45, 50, 'claude'), row(60, 45, 'node.exe', 'node claude-code/cli.js'),
+        row(70, 60, 'claude-hook')];
+      expect(findSessionPids(rows, 70, 'win32')).toEqual({ pid: 45, terminalPid: undefined });
+    });
+
+    test('Windows では Claude の直上のシェルを選び、シェルが無ければ PID を省く', () => {
+      const { findSessionPids } = loadPidFunctions();
+      expect(findSessionPids(directWindows, 70, 'win32')).toEqual({ pid: 50, terminalPid: 20 });
+      expect(findSessionPids([
+        row(10, 1, 'Code.exe'), row(50, 10, 'claude.exe'), row(70, 50, 'node.exe'),
+      ], 70, 'win32')).toEqual({ pid: 50, terminalPid: undefined });
+      expect(findSessionPids([
+        row(10, 1, 'Code.exe'), row(40, 10, 'node.exe'), row(50, 40, 'claude.exe'), row(70, 50, 'node.exe'),
+      ], 70, 'win32')).toEqual({ pid: 50, terminalPid: undefined });
+    });
+
+    test('自身は候補から外し、祖先やシェルの探索は循環で止める', () => {
+      const { findSessionPids } = loadPidFunctions();
+      expect(findSessionPids([row(70, 60, 'claude'), row(60, 70, 'bash.exe')], 70, 'win32')).toBeNull();
+      expect(findSessionPids([
+        row(70, 50, 'node.exe'), row(50, 30, 'claude.exe'), row(30, 20, 'cmd.exe'), row(20, 30, 'pwsh.exe'),
+      ], 70, 'win32')).toEqual({ pid: 50, terminalPid: 20 });
+    });
+
+    test('祖先は16段まで辿る', () => {
+      const { findSessionPids } = loadPidFunctions();
+      const rows = [row(10, 1, 'claude'), ...Array.from({ length: 17 }, (_, i) => row(11 + i, 10 + i, 'node'))];
+      expect(findSessionPids(rows, 26, 'darwin')).toEqual({ pid: 10, terminalPid: undefined });
+      expect(findSessionPids(rows, 27, 'darwin')).toBeNull();
+    });
+
+    test('macOS では Claude の親 PID を使う', () => {
+      const { findSessionPids } = loadPidFunctions();
+      expect(findSessionPids([
+        row(70, 50, 'node'), row(50, 20, 'Claude'),
+      ], 70, 'darwin')).toEqual({ pid: 50, terminalPid: 20 });
+    });
+
+    describe('PID キャッシュ', () => {
+      const ttl = 10 * 60 * 1000;
+      let cacheDir: string;
+
+      beforeEach(() => {
+        cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hook-pids-'));
+      });
+
+      afterEach(() => {
+        fs.rmSync(cacheDir, { recursive: true, force: true });
+      });
+
+      function cacheOptions() {
+        return {
+          sessionId: 'test-session_1', platform: 'win32', cacheDir, startPid: 70, now: 1000,
+          listProcesses: jest.fn((_platform: string) => directWindows),
+          isAlive: jest.fn((_pid: number) => true),
+          debug: false,
+        };
+      }
+
+      function readCache(sessionId: string): unknown {
+        return JSON.parse(fs.readFileSync(path.join(cacheDir, sessionId + '.json'), 'utf8'));
+      }
+
+      test('初回は一覧を取って保存し、存命 PID は次回に再利用する', () => {
+        const { resolvePidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        const expected = { pid: 50, terminalPid: 20 };
+        expect(resolvePidsCached(opts)).toEqual(expected);
+        expect(readCache(opts.sessionId)).toEqual(expected);
+        expect(opts.listProcesses).toHaveBeenCalledWith('win32');
+        expect(resolvePidsCached(opts)).toEqual(expected);
+        expect(opts.listProcesses).toHaveBeenCalledTimes(1);
+        expect(opts.isAlive).toHaveBeenCalledWith(50);
+      });
+
+      test('保存済み PID が消えたら一覧を取り直して置き換える', () => {
+        const { resolvePidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        resolvePidsCached(opts);
+        opts.isAlive.mockReturnValue(false);
+        opts.listProcesses.mockReturnValue([row(55, 10, 'claude.exe'), row(70, 55, 'node.exe')]);
+        expect(resolvePidsCached(opts)).toEqual({ pid: 55, terminalPid: undefined });
+        expect(opts.listProcesses).toHaveBeenCalledTimes(2);
+        expect(readCache(opts.sessionId)).toStrictEqual({ pid: 55 });
+      });
+
+      test('未検出を保存し、10分経過するまで一覧を取り直さない', () => {
+        const { resolvePidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        opts.listProcesses.mockReturnValueOnce([]);
+        expect(resolvePidsCached(opts)).toBeNull();
+        expect(readCache(opts.sessionId)).toEqual({ failedAt: opts.now });
+        expect(resolvePidsCached({ ...opts, now: opts.now + ttl - 1 })).toBeNull();
+        expect(opts.listProcesses).toHaveBeenCalledTimes(1);
+        expect(resolvePidsCached({ ...opts, now: opts.now + ttl })).toEqual({ pid: 50, terminalPid: 20 });
+        expect(opts.listProcesses).toHaveBeenCalledTimes(2);
+      });
+
+      test('一覧取得の例外を失敗として保存し、debug が有効な場合だけ警告する', () => {
+        const warn = jest.fn();
+        const { resolvePidsCached } = loadPidFunctions(warn);
+        const opts = cacheOptions();
+        opts.listProcesses.mockImplementation(() => { throw new Error('process listing failed'); });
+        expect(resolvePidsCached(opts)).toBeNull();
+        expect(readCache(opts.sessionId)).toEqual({ failedAt: opts.now });
+        expect(warn).not.toHaveBeenCalled();
+        expect(resolvePidsCached({ ...opts, now: opts.now + ttl, debug: true })).toBeNull();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('process listing failed'));
+      });
+
+      test('キャッシュの数値でない PID は使わない', () => {
+        const { resolvePidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        const cacheFile = path.join(cacheDir, opts.sessionId + '.json');
+        fs.writeFileSync(cacheFile, JSON.stringify({ pid: 50, terminalPid: '[x](command:evil)' }));
+        expect(resolvePidsCached(opts)).toEqual({ pid: 50, terminalPid: undefined });
+        fs.writeFileSync(cacheFile, JSON.stringify({ pid: '50' }));
+        expect(resolvePidsCached(opts)).toEqual({ pid: 50, terminalPid: 20 });
+        expect(opts.listProcesses).toHaveBeenCalledTimes(1);
+      });
+
+      test('未来の時刻の失敗記録では、取得を止め続けない', () => {
+        const { resolvePidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        fs.writeFileSync(path.join(cacheDir, opts.sessionId + '.json'), JSON.stringify({ failedAt: opts.now + ttl }));
+        expect(resolvePidsCached(opts)).toEqual({ pid: 50, terminalPid: 20 });
+      });
+
+      test('不正なセッション ID では一覧もキャッシュも使わない', () => {
+        const { resolvePidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        expect(resolvePidsCached({ ...opts, sessionId: '../x' })).toBeNull();
+        expect(opts.listProcesses).not.toHaveBeenCalled();
+        expect(fs.readdirSync(cacheDir)).toEqual([]);
+      });
+
+      test('キャッシュの読み書きが失敗しても解決結果を返し、debug 無効時は無言で続行する', () => {
+        const warn = jest.fn();
+        const { resolvePidsCached } = loadPidFunctions(warn);
+        const opts = cacheOptions();
+        const unusableDir = path.join(cacheDir, 'file');
+        fs.writeFileSync(unusableDir, '');
+        expect(resolvePidsCached({ ...opts, cacheDir: unusableDir })).toEqual({ pid: 50, terminalPid: 20 });
+        expect(opts.listProcesses).toHaveBeenCalledTimes(1);
+        expect(warn).not.toHaveBeenCalled();
+      });
     });
   });
 
