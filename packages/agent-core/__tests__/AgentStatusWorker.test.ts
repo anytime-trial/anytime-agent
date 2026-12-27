@@ -86,7 +86,7 @@ describe('AgentStatusWorker (loopback HTTP)', () => {
     const env = await (await fetch(`${base}/api/agent-status`)).json();
     expect(env.version).toBe(AGENT_STATUS_API_VERSION);
     expect(Array.isArray(env.data)).toBe(true);
-    expect(env.data.length).toBe(1);
+    expect(env.data).toHaveLength(1);
   });
 
   it('未登録セッションの GET は data:null を返す', async () => {

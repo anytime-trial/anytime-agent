@@ -416,7 +416,7 @@ describe('buildAgentMapping', () => {
     const result = buildAgentMapping(agents, worktrees, { now });
 
     // 全 worktree + orphan グループが含まれる
-    expect(result.length).toBe(worktrees.length + 1);
+    expect(result).toHaveLength(worktrees.length + 1);
     const orphan = result.find((w) => w.worktreePath === '(orphan)');
     expect(orphan).toBeDefined();
     expect(orphan?.sessions).toHaveLength(1);

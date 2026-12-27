@@ -79,8 +79,7 @@ const TRUST_BOUNDARY = [
  * `codex exec review --base` は [PROMPT] と併用不可のため、`codex exec`(汎用)に
  * diff の取得方法を指示する形にする(プロンプト全制御のため)。
  */
-function buildReviewPrompt(base) {
-  const b = base || 'develop';
+function buildReviewPrompt(b = 'develop') {
   return [
     'あなたはコードレビュアーです。現在の作業ブランチが ' + b + ' に対して加えた変更をレビューしてください。',
     '変更は `git diff ' + b + '...HEAD` で取得すること（必要なら個別ファイルも git で読む）。',
@@ -125,7 +124,7 @@ function proseLines(section) {
   const lines = [];
   let fence = null;
   for (const line of String(section).split('\n')) {
-    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    const m = /^\s*(`{3,}|~{3,})(.*)/.exec(line);
     if (fence === null) {
       if (m) fence = m[1];
       else lines.push(line);
@@ -134,6 +133,12 @@ function proseLines(section) {
     }
   }
   return { lines, unclosed: fence !== null };
+}
+
+function normalizeSeverity(raw) {
+  const v = raw.toLowerCase();
+  if (/error|エラー/.test(v)) return 'error';
+  return /warn|警告/.test(v) ? 'warn' : 'info';
 }
 
 /** レビュー本文から {index, severity} 配列を抽出する。重大度を読めない指摘は severity が null になる。 */
@@ -145,12 +150,11 @@ function parseFindings(section) {
       findings.push({ index: Number(head[1]), severity: null, severityLines: 0 });
       continue;
     }
-    const current = findings[findings.length - 1];
+    const current = findings.at(-1);
     const sev = /^[-*]?\s*(?:\*\*)?重大度(?:\*\*)?\s*[：:]\s*[*`]*(error|warn|warning|info|エラー|警告|軽微)/i.exec(line);
     if (!current || !sev) continue;
     current.severityLines += 1;
-    const v = sev[1].toLowerCase();
-    current.severity = /error|エラー/.test(v) ? 'error' : /warn|警告/.test(v) ? 'warn' : 'info';
+    current.severity = normalizeSeverity(sev[1]);
   }
   return findings;
 }
@@ -242,14 +246,14 @@ async function runReview(o) {
   try {
     res = await runCodex({ base, prompt });
   } catch (e) {
-    logger.error(`[cross-review] codex 起動失敗: ${e && e.message}`);
+    logger.error(`[cross-review] codex 起動失敗: ${e?.message}`);
     // throw 前に codex がファイル変更していた可能性を排除するため catch でも mutation を検査する。
     const mutErr = checkMutation();
     if (mutErr.mutated) {
       logger.error(`[cross-review] codex 失敗かつ workspace 変更を検出: ${mutErr.added.join(', ')}`);
-      return { ok: false, error: `codex spawn failed and workspace mutated: ${e && e.message}`, mutated: true, added: mutErr.added, findingCount: 0, maxSeverity: 'info', section: null };
+      return { ok: false, error: `codex spawn failed and workspace mutated: ${e?.message}`, mutated: true, added: mutErr.added, findingCount: 0, maxSeverity: 'info', section: null };
     }
-    return { ok: false, error: `codex spawn failed: ${e && e.message}`, mutated: false, findingCount: 0, maxSeverity: 'info', section: null };
+    return { ok: false, error: `codex spawn failed: ${e?.message}`, mutated: false, findingCount: 0, maxSeverity: 'info', section: null };
   }
   const mut = checkMutation();
   if (mut.mutated) {
@@ -305,10 +309,14 @@ function fingerprint(root) {
   const head = runGit(root, ['rev-parse', 'HEAD']);
   // detached HEAD では exit 1 になる。
   const branch = runGit(root, ['symbolic-ref', '--quiet', 'HEAD'], { allowExit: [0, 1] });
-  const lines = [`HEAD ${head.trim()}`, `branch ${branch.trim()}`, runGit(root, ['status', '--porcelain'])];
-  lines.push(`(tracked diff) ${sha256(runGit(root, ['diff', 'HEAD', '--binary']))}`);
-  // 作業ツリーの内容を保ったまま index だけを書き換えると、上の 2 つはどちらも変わらない。
-  lines.push(`(staged diff) ${sha256(runGit(root, ['diff', '--cached', '--binary']))}`);
+  const lines = [
+    `HEAD ${head.trim()}`,
+    `branch ${branch.trim()}`,
+    runGit(root, ['status', '--porcelain']),
+    `(tracked diff) ${sha256(runGit(root, ['diff', 'HEAD', '--binary']))}`,
+    // 作業ツリーの内容を保ったまま index だけを書き換えると、上の 2 つはどちらも変わらない。
+    `(staged diff) ${sha256(runGit(root, ['diff', '--cached', '--binary']))}`,
+  ];
   // 未追跡ファイルは内容も比べる: porcelain の `?? file` 行は書き換えても変わらず、git diff HEAD にも出ないため。
   // -z が無いと日本語などのパスがエスケープされ、内容を読めない。
   for (const f of runGit(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean)) {

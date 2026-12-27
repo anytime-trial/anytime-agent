@@ -220,7 +220,7 @@ function readClaude(events) {
   const content = events.filter((e) => e.type === 'assistant').flatMap((e) => e.message?.content || []);
   out.actions = content.filter((c) => c.type === 'tool_use').flatMap((c) => stringsOf(c.input));
   out.model = events.find((e) => e.type === 'system' && e.subtype === 'init')?.model ?? null;
-  const result = events.filter((e) => e.type === 'result').pop();
+  const result = events.findLast((e) => e.type === 'result');
   if (!result) return { ...out, infra: '結果の行がありません' };
   out.text = typeof result.result === 'string' ? result.result : '';
   out.costUsd = typeof result.total_cost_usd === 'number' ? result.total_cost_usd : null;
@@ -234,12 +234,12 @@ function readClaude(events) {
 function readCodex(events) {
   const out = emptyTranscript();
   const items = events.filter((e) => e.type === 'item.completed' && e.item).map((e) => e.item);
-  out.text = items.filter((i) => i.type === 'agent_message').pop()?.text ?? '';
+  out.text = items.findLast((i) => i.type === 'agent_message')?.text ?? '';
   out.actions = items.filter((i) => i.type !== 'agent_message' && i.type !== 'reasoning').flatMap(({ aggregated_output: _output, ...action }) => stringsOf(action));
-  const done = events.filter((e) => e.type === 'turn.completed').pop();
+  const done = events.findLast((e) => e.type === 'turn.completed');
   out.outputTokens = done?.usage?.output_tokens ?? null;
   // サンドボックスを起動できないと、全コマンドが失敗したまま応答だけが返る。
-  if (items.some((i) => i.type === 'command_execution' && i.exit_code !== 0 && /^bwrap: /.test(i.aggregated_output || ''))) {
+  if (items.some((i) => i.type === 'command_execution' && i.exit_code !== 0 && (i.aggregated_output || '').startsWith('bwrap: '))) {
     out.infra = 'codex のサンドボックスを起動できません（codexSandbox を見直す）';
   } else if (!done) out.infra = 'codex の完了の行がありません';
   return out;
@@ -271,7 +271,7 @@ function parseFindings(text) {
   const i = lines.lastIndexOf(START, j);
   if (j === -1 || i === -1) return null;
   try {
-    const v = JSON.parse(lines.slice(i + 1, j).filter((l) => !/^```/.test(l)).join('\n'));
+    const v = JSON.parse(lines.slice(i + 1, j).filter((l) => !l.startsWith('```')).join('\n'));
     return Array.isArray(v) && v.every((f) => f && typeof f.file === 'string' && Number.isInteger(f.line)) ? v : null;
   } catch {
     return null;
@@ -358,14 +358,17 @@ function decide(suite, arms) {
 function renderReport(suite, summary) {
   const num = (v, digits, unit = '') => (v === null ? '—' : `${v.toFixed(digits)}${unit}`);
   const pct = (v) => (v === null ? '—' : `${Math.round(v * 100)}%`);
+  const usd = (v) => (v === null ? '—' : `$${v.toFixed(3)}`);
+  const cells = (task) => task.cells.map((c) => `${c.pass} / ${c.valid}`).join(' | ');
   const out = ['## 設定ごとの結果', '',
     '| 設定 | 成功 / 有効（予定） | 成功率（95% 区間） | 成功 1 件の費用 | 成功 1 件の出力トークン | 時間の中央値 | 無効（障害 / 正解への接触） | 権限の拒否 |',
     '| --- | --- | --- | --- | --- | --- | --- | --- |'];
   for (const a of summary.arms) {
-    out.push(`| ${a.name} | ${a.pass} / ${a.valid}（${a.planned}） | ${pct(a.rate)}（${pct(a.interval[0])}〜${pct(a.interval[1])}） | ${a.costPerSuccess === null ? '—' : `$${a.costPerSuccess.toFixed(3)}`} | ${num(a.tokensPerSuccess, 0)} | ${num(a.medianSec, 0, ' 秒')} | ${a.infra} / ${a.leak} | ${a.denials} |`);
+    out.push(`| ${a.name} | ${a.pass} / ${a.valid}（${a.planned}） | ${pct(a.rate)}（${pct(a.interval[0])}〜${pct(a.interval[1])}） | ${usd(a.costPerSuccess)} | ${num(a.tokensPerSuccess, 0)} | ${num(a.medianSec, 0, ' 秒')} | ${a.infra} / ${a.leak} | ${a.denials} |`);
   }
-  out.push('', '## タスクごとの成功数', '', `| タスク | ${suite.arms.map((a) => a.name).join(' | ')} | 備考 |`, `| --- |${' --- |'.repeat(suite.arms.length + 1)}`);
-  for (const t of summary.tasks) out.push(`| ${t.id} | ${t.cells.map((c) => `${c.pass} / ${c.valid}`).join(' | ')} | ${t.flat ? '差が出ない' : ''} |`);
+  const armNames = suite.arms.map((a) => a.name).join(' | ');
+  out.push('', '## タスクごとの成功数', '', `| タスク | ${armNames} | 備考 |`, `| --- |${' --- |'.repeat(suite.arms.length + 1)}`);
+  for (const t of summary.tasks) out.push(`| ${t.id} | ${cells(t)} | ${t.flat ? '差が出ない' : ''} |`);
   const d = summary.decision;
   out.push('', '## 判定', '', d.choice ? `**${d.choice}**（${d.reason}）` : `判定しない。${d.reason}`);
   if (d.overlap) out.push('', '成功率の区間が基準の設定と重なるため、成功率の差は偶然かもしれない。');

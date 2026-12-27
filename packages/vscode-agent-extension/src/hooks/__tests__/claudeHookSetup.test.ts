@@ -419,7 +419,7 @@ describe('setupClaudeHooks', () => {
     const settings = readSettings();
     const editPre = settings.hooks.PreToolUse.filter((e) => e.matcher === 'Edit|Write');
     // 旧 inline hook は除去され、新 mjs 呼び出しが 1 つだけ残る
-    expect(editPre.length).toBe(1);
+    expect(editPre).toHaveLength(1);
     expect(editPre[0].hooks[0].command).toBe(
       reportCmd('edit-start'),
     );
@@ -456,7 +456,7 @@ describe('setupClaudeHooks', () => {
     const commitHooks = settings.hooks.PostToolUse.filter((e) =>
       e.hooks?.[0]?.command?.includes('commit-tracker.sh'),
     );
-    expect(commitHooks.length).toBe(1);
+    expect(commitHooks).toHaveLength(1);
     expect(commitHooks[0].hooks[0].command).toBe(bashCmd('commit-tracker.sh'));
     expect(commitHooks[0].hooks[0].command).not.toContain('AGENT_HOME=');
   });
@@ -491,8 +491,8 @@ describe('setupClaudeHooks', () => {
     const loopCheck = settings.hooks.PostToolUse.filter(
       (e) => e.matcher === undefined && e.hooks[0].command === reportCmd('loop-check'),
     );
-    expect(gate.length).toBe(1);
-    expect(loopCheck.length).toBe(1);
+    expect(gate).toHaveLength(1);
+    expect(loopCheck).toHaveLength(1);
     expect(gate[0].hooks[0].timeout).toBe(5);
     expect(loopCheck[0].hooks[0].timeout).toBe(5);
 
@@ -500,11 +500,11 @@ describe('setupClaudeHooks', () => {
     setupClaudeHooks(tmpWorkspace);
     const again = readSettings();
     expect(
-      again.hooks.PreToolUse.filter((e) => e.hooks[0].command === reportCmd('gate')).length,
-    ).toBe(1);
+      again.hooks.PreToolUse.filter((e) => e.hooks[0].command === reportCmd('gate')),
+    ).toHaveLength(1);
     expect(
-      again.hooks.PostToolUse.filter((e) => e.hooks[0].command === reportCmd('loop-check')).length,
-    ).toBe(1);
+      again.hooks.PostToolUse.filter((e) => e.hooks[0].command === reportCmd('loop-check')),
+    ).toHaveLength(1);
   });
 
   test('agent-status-report.mjs implements gate / loop-check modes (Phase 5 S2)', () => {

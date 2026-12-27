@@ -185,7 +185,7 @@ export function evaluateEmergencyGate(
   airspaceDir: string,
   sessionId?: string,
 ): GateVerdict {
-  if (state === null || !state.active) return { kind: 'pass' };
+  if (!state?.active) return { kind: 'pass' };
   if (state.sessionId !== undefined && state.sessionId !== sessionId) return { kind: 'pass' };
   const ledger =
     state.sessionId === undefined

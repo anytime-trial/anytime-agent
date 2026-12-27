@@ -10,7 +10,7 @@ mkdir -p "$DIST_DIR"
 echo "=== Anytime Agent: Build & Install ==="
 
 cd "$REPO_ROOT"
-npm install --ignore-scripts 2>/dev/null || npm install
+npm install --ignore-scripts
 
 echo "Generating third-party notices..."
 node "$REPO_ROOT/scripts/generate-third-party-notices.mjs" "$EXT_DIR" "$EXT_DIR/THIRD-PARTY-NOTICES.md"

@@ -172,6 +172,18 @@ async function prepareCodexLaunch(injection: string, handoffPath: string): Promi
   return { ok: true, launch };
 }
 
+/**
+ * 起動先。discriminated union にして、`cwd as string` のような型アサーションを避け、
+ * 「codex かつ cwd 実在」という状態をガードの時点で型に落とす。
+ */
+type LaunchTarget = { readonly kind: 'codex'; readonly cwd: string } | { readonly kind: 'claude' };
+
+/** Codex は起動ディレクトリが必須（FR-05）。記録済み cwd が無いか実在しなければ null。 */
+function resolveLaunchTarget(source: AgentSource, cwd: string | undefined): LaunchTarget | null {
+  if (source !== 'codex') return { kind: 'claude' };
+  return cwd && fs.existsSync(cwd) ? { kind: 'codex', cwd } : null;
+}
+
 async function handoffSession(item?: SessionTreeItem): Promise<void> {
   const sessionId = item?.session?.sessionId;
   const source: AgentSource = item?.session?.source ?? 'claude';
@@ -198,19 +210,10 @@ async function handoffSession(item?: SessionTreeItem): Promise<void> {
   }
   const { injection, cwd } = generated.data;
 
-  // 起動先を discriminated union で確定する（`cwd as string` のような型アサーションを避け、
-  // 「codex かつ cwd 実在」という状態をガードの時点で型に落とす）。
-  type LaunchTarget = { readonly kind: 'codex'; readonly cwd: string } | { readonly kind: 'claude' };
-  let target: LaunchTarget;
-  if (source === 'codex') {
-    // Codex は起動ディレクトリが必須（FR-05）。記録済み cwd が無い/実在しなければ起動できない。
-    if (!cwd || !fs.existsSync(cwd)) {
-      void vscode.window.showErrorMessage('引き継ぎ元セッションの作業ディレクトリが見つかりません。');
-      return;
-    }
-    target = { kind: 'codex', cwd };
-  } else {
-    target = { kind: 'claude' };
+  const target = resolveLaunchTarget(source, cwd);
+  if (target === null) {
+    void vscode.window.showErrorMessage('引き継ぎ元セッションの作業ディレクトリが見つかりません。');
+    return;
   }
 
   // handoff doc を書き出す（Claude は注入 hook が読む。Codex は失敗時のパスコピー用）。

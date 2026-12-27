@@ -76,9 +76,7 @@ interface TodaySummaryOptions {
  */
 export function formatWorkspaceName(workspacePath: string | undefined): string | undefined {
   if (!workspacePath) return undefined;
-  const trimmed = workspacePath.replace(/[/\\]+$/, '');
-  const name = trimmed.split(/[/\\]/).at(-1);
-  return name ? name : undefined;
+  return workspacePath.split(/[/\\]/).findLast((part) => part !== '');
 }
 
 export class TodaySummaryItem extends vscode.TreeItem {
@@ -239,9 +237,8 @@ function groupTooltip(options: UsageGroupOptions, summary: string, notes: readon
     const retry = options.backoffUntil
       ? `\n\n次の再試行の目安: ${formatObservedTime(options.backoffUntil)}`
       : '';
-    return new vscode.MarkdownString(
-      `Claude Code usage API がレート制限中です。${summary ? `\n\n最後に取得できた値: ${summary}${suffix}` : ''}${retry}`,
-    );
+    const lastKnown = summary ? `\n\n最後に取得できた値: ${summary}${suffix}` : '';
+    return new vscode.MarkdownString(`Claude Code usage API がレート制限中です。${lastKnown}${retry}`);
   }
   return new vscode.MarkdownString(`${summary || 'Claude Code usage'}${suffix}`);
 }
@@ -356,7 +353,7 @@ export class SourceGroupItem extends vscode.TreeItem {
   ) {
     super(SOURCE_LABELS[source], vscode.TreeItemCollapsibleState.Expanded);
     // 子はワークスペースだが、description は従来どおり配下のセッション総数を示す。
-    const sessionCount = children.reduce((n, child) =>
+    const sessionCount = children.reduce<number>((n, child) =>
       child instanceof WorkspaceGroupItem ? n + child.children.length : n, 0);
     this.description = `${sessionCount}`;
     this.contextValue = `sourceGroup.${source}`;
@@ -370,6 +367,19 @@ export class SourceGroupItem extends vscode.TreeItem {
     }
     return new vscode.ThemeIcon(SOURCE_CODICONS[source]);
   }
+}
+
+function commitInfo(session: SessionMapping): string {
+  const committed = session.committedCount ?? 0;
+  if (committed === 0) return '';
+  const latest = session.lastCommit ? ` / 最新 ${formatLastCommit(session.lastCommit)}` : '';
+  return `**コミット:** ${committed} 件${latest}\n\n`;
+}
+
+function plannedInfo(session: SessionMapping): string {
+  if (session.plannedEdits.length === 0) return '';
+  const files = session.plannedEdits.map((f) => `- \`${f}\``).join('\n');
+  return `\n\n**Planned:**\n${files}`;
 }
 
 export class SessionTreeItem extends vscode.TreeItem {
@@ -387,10 +397,18 @@ export class SessionTreeItem extends vscode.TreeItem {
     const bloated = (session.contextTokens ?? 0) >= contextWarnTokens();
     const warnStr = bloated ? '  ⚠️' : '';
     // コミット数・タイトルは行には出さず hover（tooltip）にのみ表示する。
-    const committed = session.committedCount ?? 0;
     this.description = `${stateStr} • ${age}${warnStr}${tokenStr}`;
     this.iconPath = isCodex ? codexIcon(session.state) : STATE_ICONS[session.state];
     this.contextValue = this._buildContextValue(isCodex, bloated, session.state);
+    this.tooltip = SessionTreeItem._buildTooltip(session, context, isCodex, bloated);
+  }
+
+  private static _buildTooltip(
+    session: SessionMapping,
+    context: SessionTreeContext | undefined,
+    isCodex: boolean,
+    bloated: boolean,
+  ): vscode.MarkdownString {
     // セッションのタイトル（コメント）と最後に利用したブランチ / worktree は hover に表示する。
     const labelInfo = session.sessionTitle ? `**タイトル:** ${session.sessionTitle}\n\n` : '';
     const wtInfo = context
@@ -410,7 +428,7 @@ export class SessionTreeItem extends vscode.TreeItem {
       ? `  •  **ターミナル PID:** \`${session.terminalPid}\``
       : '';
     const pidInfo = session.pid ? `**PID:** \`${session.pid}\`${terminalPidStr}\n\n` : '';
-    this.tooltip = new vscode.MarkdownString(
+    return new vscode.MarkdownString(
       `**Session:** \`${session.sessionId}\`\n\n` +
       wsInfo +
       pidInfo +
@@ -419,14 +437,8 @@ export class SessionTreeItem extends vscode.TreeItem {
       wtInfo +
       (session.contextTokens ? `**Context:** ${formatTokens(session.contextTokens)} tokens\n\n` : '') +
       (bloated ? `⚠️ **引き継ぎ推奨**（コンテキスト肥大）— 新セッションへの引き継ぎを検討してください\n\n` : '') +
-      (committed > 0
-        ? `**コミット:** ${committed} 件` +
-          (session.lastCommit ? ` / 最新 ${formatLastCommit(session.lastCommit)}` : '') +
-          '\n\n'
-        : '') +
-      (session.plannedEdits.length > 0
-        ? `\n\n**Planned:**\n${session.plannedEdits.map(f => `- \`${f}\``).join('\n')}`
-        : ''),
+      commitInfo(session) +
+      plannedInfo(session),
     );
   }
 

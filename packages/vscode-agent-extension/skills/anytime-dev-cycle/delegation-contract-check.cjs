@@ -101,24 +101,28 @@ function findOverlaps(paths, forbid, workspace = process.cwd()) {
   });
 }
 
+/** 対象ファイルに対応するテストの置き場所として考えられるパスを列挙する（実在は見ない）。 */
+function testPathsFor(file) {
+  const { dir, name } = path.parse(file);
+  return [dir, path.join(dir, '__tests__')].flatMap((folder) =>
+    TEST_SUFFIXES.flatMap((suffix) =>
+      TEST_EXTENSIONS.map((extension) => path.join(folder, `${name}.${suffix}.${extension}`)),
+    ),
+  );
+}
+
 /** 対象ファイルに対応する既存テストから、許可範囲外のものを返す。 */
 function findUncoveredTests(paths, workspace) {
   const allowed = paths.map((entry) => path.resolve(workspace, entry));
   const candidates = new Set();
   for (const file of allowed) {
     if (/\.(?:test|spec)\./.test(path.basename(file)) || !statIfPresent(file)?.isFile()) continue;
-    const { dir, name } = path.parse(file);
-    for (const folder of [dir, path.join(dir, '__tests__')]) {
-      for (const suffix of TEST_SUFFIXES) {
-        for (const extension of TEST_EXTENSIONS) {
-          const test = path.join(folder, `${name}.${suffix}.${extension}`);
-          if (allowed.some((scope) => covers(scope, test)) || !statIfPresent(test)?.isFile()) continue;
-          candidates.add(path.relative(workspace, test).split(path.sep).join('/'));
-        }
-      }
+    for (const test of testPathsFor(file)) {
+      if (allowed.some((scope) => covers(scope, test)) || !statIfPresent(test)?.isFile()) continue;
+      candidates.add(path.relative(workspace, test).split(path.sep).join('/'));
     }
   }
-  return [...candidates].sort();
+  return [...candidates].sort((a, b) => (a < b ? -1 : 1));
 }
 
 /** 見積りから上下限付きの推奨タイムアウト秒数を求める。 */

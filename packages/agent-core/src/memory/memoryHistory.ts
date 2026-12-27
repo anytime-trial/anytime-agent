@@ -189,8 +189,9 @@ export async function listMemoryVersions(
   });
 }
 
+const ESCAPED_QUOTE = String.raw`'\''`;
 const shellQuote = (value: string): string =>
-  process.platform === 'win32' ? `"${value}"` : `'${value.replaceAll("'", String.raw`'\''`)}'`;
+  process.platform === 'win32' ? `"${value}"` : `'${value.replaceAll("'", ESCAPED_QUOTE)}'`;
 
 /** 記憶フォルダを失っていれば空で作る。フォルダが無いと、戻すコマンドは失敗する。 */
 export function prepareMemoryRestore(store: MemoryStore): void {

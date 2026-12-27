@@ -12,7 +12,7 @@ export interface NotePageTemplateArgs {
  * グラフ画像・ユーザー記入用の指示節を持つページを生成する。
  */
 export function buildNotePageContent(args: NotePageTemplateArgs): string {
-  const escapedTitle = args.title.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  const escapedTitle = args.title.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`);
   const lines = [
     '---',
     `title: "${escapedTitle}"`,

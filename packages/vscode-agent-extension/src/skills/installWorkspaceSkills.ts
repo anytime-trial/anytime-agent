@@ -25,7 +25,7 @@ export function isRenderedNotePaths(values: Readonly<Record<string, string>>): b
   if (noteDir === undefined || imagesDir === undefined || noteDir.includes('`')) return false;
   if (!path.posix.isAbsolute(noteDir) && !path.win32.isAbsolute(noteDir)) return false;
   if (!NOTE_DIR_TAIL.test(noteDir)) return false;
-  return imagesDir === `${noteDir}/images` || imagesDir === `${noteDir}\\images`;
+  return imagesDir === `${noteDir}/images` || imagesDir === String.raw`${noteDir}\images`;
 }
 
 export interface RemoveObsoleteSkillsOptions {

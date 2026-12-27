@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import * as vscode from 'vscode';
 
 let _channel: vscode.OutputChannel | undefined;
@@ -11,6 +12,13 @@ function ts(): string {
   return new Date().toISOString();
 }
 
+/** Error 以外の値が投げられても、`[object Object]` にせず中身を残す。 */
+function describeError(err: unknown): string {
+  if (!err) return '';
+  if (err instanceof Error) return `: ${err.message}`;
+  return `: ${typeof err === 'string' ? err : inspect(err)}`;
+}
+
 export const AgentLogger = {
   info(msg: string): void {
     getChannel().appendLine(`[${ts()}] [INFO] ${msg}`);
@@ -19,8 +27,7 @@ export const AgentLogger = {
     getChannel().appendLine(`[${ts()}] [WARN] ${msg}`);
   },
   error(msg: string, err?: unknown): void {
-    const detail = err instanceof Error ? `: ${err.message}` : err ? `: ${String(err)}` : '';
-    getChannel().appendLine(`[${ts()}] [ERROR] ${msg}${detail}`);
+    getChannel().appendLine(`[${ts()}] [ERROR] ${msg}${describeError(err)}`);
     if (err instanceof Error && err.stack) {
       getChannel().appendLine(err.stack);
     }

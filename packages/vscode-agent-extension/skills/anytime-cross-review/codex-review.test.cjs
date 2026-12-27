@@ -391,3 +391,8 @@ test('parseTimeoutMs は不正な値を既定へ戻さず throw する', () => {
     assert.strictEqual(git('status', '--porcelain'), '');
   }, 15000);
 });
+
+test('parseFindings は CRLF の本文でもコードブロックの中を指摘として数えない', () => {
+  const body = ['### 1. A', '- **重大度**: warn', '```md', '### 2. 例', '- **重大度**: error', '```'].join('\r\n');
+  assert.deepStrictEqual(cr.parseFindings(body).map((f) => [f.index, f.severity]), [[1, 'warn']]);
+});

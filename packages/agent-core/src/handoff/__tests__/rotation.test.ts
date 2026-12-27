@@ -249,7 +249,7 @@ describe('parseRunningState', () => {
     const result = parseRunningState(withFence(big));
     expect('ok' in result).toBe(true);
     if ('ok' in result) {
-      expect(result.ok.structured.filesTouched.length).toBe(30);
+      expect(result.ok.structured.filesTouched).toHaveLength(30);
       expect(result.ok.structured.filesTouchedTotal).toBe(100);
     }
   });

@@ -27,7 +27,7 @@ export function buildGuidanceBlock(): string {
 export type GuidanceAction = 'created' | 'appended' | 'updated' | 'unchanged' | 'malformed';
 
 function countMatches(text: string, pattern: RegExp): number {
-  return text.match(pattern)?.length ?? 0;
+  return [...text.matchAll(pattern)].length;
 }
 
 /**
@@ -61,19 +61,14 @@ export function upsertGuidanceBlock(
     return { content: `${existing}${separator}${localizedBlock}${nl}`, action: 'appended' };
   }
 
-  if (beginCount === 1 && endCount === 1) {
-    const match = BLOCK_PATTERN.exec(existing);
-    if (match) {
-      if (match[0] === localizedBlock) {
-        return { content: existing, action: 'unchanged' };
-      }
-      // 置換文字列の $ パターン解釈を避けるため関数置換にする
-      return { content: existing.replace(BLOCK_PATTERN, () => localizedBlock), action: 'updated' };
-    }
+  const match = beginCount === 1 && endCount === 1 ? BLOCK_PATTERN.exec(existing) : null;
+  if (match === null) {
+    // 孤立マーカー・重複・終了が先行 — 手動編集やマージ衝突の産物。書き換えず呼び出し側で警告する。
+    return { content: existing, action: 'malformed' };
   }
-
-  // 孤立マーカー・重複・終了が先行 — 手動編集やマージ衝突の産物。書き換えず呼び出し側で警告する。
-  return { content: existing, action: 'malformed' };
+  if (match[0] === localizedBlock) return { content: existing, action: 'unchanged' };
+  // 置換文字列の $ パターン解釈を避けるため関数置換にする
+  return { content: existing.replace(BLOCK_PATTERN, () => localizedBlock), action: 'updated' };
 }
 
 /**

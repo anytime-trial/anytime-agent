@@ -18,7 +18,7 @@ const EXCLUDE = [
 
 function isTargetDoc(filePath) {
   if (typeof filePath !== 'string' || filePath === '') return false;
-  const p = filePath.replace(/\\/g, '/');
+  const p = filePath.replaceAll('\\', '/');
   if (!/\.md$/i.test(p)) return false;
   return !EXCLUDE.some((re) => re.test(p));
 }
@@ -60,8 +60,15 @@ function splitCommands(source) {
     const commands = [];
     let words = [];
     let word = null;
-    const endWord = () => { if (word !== null) words.push({ text: word }); word = null; };
-    const endCommand = () => { endWord(); if (words.length > 0) commands.push(words); words = []; };
+    const endWord = () => {
+      if (word !== null) words.push({ text: word });
+      word = null;
+    };
+    const endCommand = () => {
+      endWord();
+      if (words.length > 0) commands.push(words);
+      words = [];
+    };
     // i は '$(' の先頭。展開結果は分からないので、語には印だけを残す
     const readSubstitution = () => {
       i++;
@@ -170,6 +177,39 @@ function sedTargets(operands) {
   return hasScript ? files : files.slice(1);
 }
 
+/** 単純コマンドの語を、引数と出力リダイレクトの書き込み先に分ける。 */
+function splitRedirections(words, expand) {
+  const args = [];
+  const outputs = [];
+  let operator = null;
+  for (const word of words) {
+    if (word.operator !== undefined) {
+      // 演算子が続く書き損じでは、2 つ目を 1 つ目の書き込み先とみなして両方を捨てる
+      operator = operator === null ? word.operator : null;
+      continue;
+    }
+    if (operator === null) args.push(expand(word.text));
+    else if (operator.startsWith('>')) outputs.push(expand(word.text));
+    operator = null;
+  }
+  return { args, outputs };
+}
+
+/** 先頭に並ぶ代入を vars へ反映する。コマンド置換の結果は分からないので、値を忘れる。 */
+function applyAssignments(args, vars) {
+  for (const arg of DECLARATIONS.has(args[0]) ? args.slice(1) : args) {
+    const assignment = ASSIGNMENT.exec(arg);
+    if (!assignment) break;
+    if (assignment[2].includes(SUBSTITUTION)) vars.delete(assignment[1]);
+    else vars.set(assignment[1], assignment[2]);
+  }
+}
+
+function resolveFrom(dir, target) {
+  if (dir === '' || /^(?:[/~$]|[A-Za-z]:)/.test(target)) return target;
+  return dir.endsWith('/') ? `${dir}${target}` : `${dir}/${target}`;
+}
+
 /**
  * Bash のコマンド列が書き換える文書を集める。対象は sed -i・出力のリダイレクト・tee だけで、
  * スクリプト（node -e 等）の中での書き込みは分からない。
@@ -182,28 +222,18 @@ function collectBashDocs(command) {
     const vars = new Map(outerVars);
     let dir = outerDir;
     const expand = (text) => text.replace(/\$(?:\{(\w+)\}|(\w+))/g, (raw, braced, bare) => vars.get(braced ?? bare) ?? raw);
-    const resolvePath = (target) => (dir === '' || /^(?:[/~$]|[A-Za-z]:)/.test(target) ? target : `${dir.replace(/\/+$/, '')}/${target}`);
-    const addDocs = (targets) => { found.push(...targets.map(resolvePath).filter(isTargetDoc)); };
+    const addDocs = (targets) => { found.push(...targets.map((target) => resolveFrom(dir, target)).filter(isTargetDoc)); };
     for (const words of commands) {
       if (words.scope) { visit(words.scope, vars, dir); continue; }
-      const args = [];
-      for (let i = 0; i < words.length; i++) {
-        if (words[i].operator === undefined) { args.push(expand(words[i].text)); continue; }
-        const target = words[++i]?.text;
-        if (target !== undefined && words[i - 1].operator.startsWith('>')) addDocs([expand(target)]);
-      }
-      for (const arg of DECLARATIONS.has(args[0]) ? args.slice(1) : args) {
-        const assignment = ASSIGNMENT.exec(arg);
-        if (!assignment) break;
-        if (assignment[2].includes(SUBSTITUTION)) vars.delete(assignment[1]);
-        else vars.set(assignment[1], assignment[2]);
-      }
+      const { args, outputs } = splitRedirections(words, expand);
+      addDocs(outputs);
+      applyAssignments(args, vars);
       const { name, operands } = resolveCommand(args);
       if (name === 'sed') addDocs(sedTargets(operands));
       else if (name === 'tee') addDocs(operands);
       else if (name === 'cd') {
         const to = operands.find((a) => a === '-' || !a.startsWith('-'));
-        if (to !== undefined) dir = to === '-' ? '' : resolvePath(to);
+        if (to !== undefined) dir = to === '-' ? '' : resolveFrom(dir, to);
       }
     }
   };
@@ -230,7 +260,8 @@ function collectChangedDocs(lines) {
     if (entry.type !== 'assistant' || !Array.isArray(content)) continue;
     for (const c of content) found.push(...changedDocsOf(c));
   }
-  return [...new Set(found.reverse())];
+  found.reverse();
+  return [...new Set(found)];
 }
 
 function buildReason(files, rulesPath) {

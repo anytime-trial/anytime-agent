@@ -50,6 +50,13 @@ function assertParentInside(ws, target) {
   if (!isInside(fs.realpathSync(parent), fs.realpathSync(ws))) throw new Error(`作業フォルダの外を指すリンクの先は扱えません: ${path.relative(ws, target)}`);
 }
 
+function copyOverlayLink(root, rel, dest) {
+  const src = path.join(root, rel);
+  const link = fs.readlinkSync(src);
+  if (path.isAbsolute(link) || !isInside(path.resolve(path.dirname(src), link), root)) throw new Error(`overlay の外を指すリンクは使えません: ${rel}`);
+  fs.symlinkSync(link, dest);
+}
+
 /** overlay を重ね、写したリンクを返す。リンクはそのまま写す（絶対パスに直すと、エージェントの書き込みが元の overlay に届く）。 */
 function copyOverlay(root, ws, rel = '') {
   const links = [];
@@ -72,9 +79,7 @@ function copyOverlay(root, ws, rel = '') {
       fs.copyFileSync(src, dest);
       continue;
     }
-    const link = fs.readlinkSync(src);
-    if (path.isAbsolute(link) || !isInside(path.resolve(path.dirname(src), link), root)) throw new Error(`overlay の外を指すリンクは使えません: ${p}`);
-    fs.symlinkSync(link, dest);
+    copyOverlayLink(root, p, dest);
     links.push(dest);
   }
   return links;
@@ -256,6 +261,13 @@ async function checkTask(suite, task) {
   return null;
 }
 
+/** レビューのタスクを採点し、記録に重ねる項目を返す。 */
+function gradeReviewRun(task, changed, text) {
+  if (changed.length > 0) return { status: 'fail', reason: `レビューでファイルを変更した: ${changed.join(', ')}` };
+  const g = gradeReview(task.expected, parseFindings(text));
+  return { status: g.pass ? 'pass' : 'fail', reason: g.reason, found: g.found, extra: g.extra };
+}
+
 /** 1 回分を実行して採点する。status は pass / fail / infra（障害）/ leak（正解への接触）。 */
 async function executeRun(suite, run, { outDir, forbidden, agent = runProcess, onLaunch = () => {} }) {
   const arm = suite.arms.find((a) => a.name === run.arm);
@@ -284,11 +296,7 @@ async function executeRun(suite, run, { outDir, forbidden, agent = runProcess, o
     if (res.error || res.aborted) return { ...record, reason: res.error || res.aborted };
     if (t.infra) return { ...record, reason: t.infra };
     if (t.overBudget) return { ...record, status: 'fail', reason: '1 回の費用の上限に達した' };
-    if (task.kind === 'review') {
-      if (changed.length > 0) return { ...record, status: 'fail', reason: `レビューでファイルを変更した: ${changed.join(', ')}` };
-      const g = gradeReview(task.expected, parseFindings(t.text));
-      return { ...record, status: g.pass ? 'pass' : 'fail', reason: g.reason, found: g.found, extra: g.extra };
-    }
+    if (task.kind === 'review') return { ...record, ...gradeReviewRun(task, changed, t.text) };
     // 正解のテストと同じパスは採点前に置き直す。回帰テストを書いた設定を不利にしない。
     const outside = outOfScope(changed, task.allowedPaths && [...task.allowedPaths, ...task.tests]);
     if (outside.length > 0) return { ...record, status: 'fail', reason: `範囲外を変更した: ${outside.join(', ')}` };
@@ -298,6 +306,20 @@ async function executeRun(suite, run, { outDir, forbidden, agent = runProcess, o
     if (failure?.broken) return { ...record, reason: `採点を終えられない: ${failure.command}（${failure.detail}）` };
     return { ...record, status: failure ? 'fail' : 'pass', reason: failure ? `${failure.command}（${failure.detail}）` : null };
   });
+}
+
+/** 採点の処理が例外で落ちても、障害の記録として返す。 */
+async function executeOrInfra(execute, run) {
+  try {
+    return await execute(run);
+  } catch (e) {
+    return { ...run, launched: true, status: 'infra', reason: `採点の処理で失敗: ${e.message}`, costUsd: null, outputTokens: null, seconds: null };
+  }
+}
+
+function describeRecord(record) {
+  const reason = record.reason ? `（${record.reason}）` : '';
+  return `${keyOf(record)}: ${record.status}${reason}`;
 }
 
 /** 残りの実行を回す。費用の上限・障害の連続で止める。戻り値は止めた理由（最後まで進めば null）。 */
@@ -320,16 +342,11 @@ async function runAll(suite, runs, { records, append, concurrency, execute, logg
       }
       const run = { ...queue.shift(), at: new Date().toISOString() };
       if (isClaude) inFlight += 1;
-      let record;
-      try {
-        record = await execute(run);
-      } catch (e) {
-        record = { ...run, launched: true, status: 'infra', reason: `採点の処理で失敗: ${e.message}`, costUsd: null, outputTokens: null, seconds: null };
-      }
+      const record = await executeOrInfra(execute, run);
       if (isClaude) inFlight -= 1;
       records.push(record);
       append(record);
-      logger(`${keyOf(record)}: ${record.status}${record.reason ? `（${record.reason}）` : ''} 残り ${queue.length}`);
+      logger(`${describeRecord(record)} 残り ${queue.length}`);
       const streak = record.status === 'infra' ? (consecutiveInfra.get(run.arm) || 0) + 1 : 0;
       consecutiveInfra.set(run.arm, streak);
       if (streak >= MAX_CONSECUTIVE_INFRA) stopped = `設定 ${run.arm} で障害が ${MAX_CONSECUTIVE_INFRA} 回続いた: ${record.reason}`;

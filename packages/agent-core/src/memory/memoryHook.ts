@@ -121,13 +121,12 @@ function onCommitLogStop({ cwd, transcriptPath, flush }: HookInput, warn: (messa
   }
 }
 
-function onPreCompact({ cwd, transcriptPath, flush }: HookInput, warn: (message: string) => void): null {
-  if (!transcriptPath || flush === null) return null;
+function onPreCompact({ cwd, transcriptPath, flush }: HookInput, warn: (message: string) => void): void {
+  if (!transcriptPath || flush === null) return;
   writePrecompactDump(flush, transcriptPath, {
     branch: gitOutput(['branch', '--show-current'], cwd, warn),
     lastCommit: gitOutput(['rev-parse', 'HEAD'], cwd, warn),
   });
-  return null;
 }
 
 /**
@@ -179,7 +178,8 @@ export function runMemoryHook({
     case 'stop':
       return onStop(parsed, flushThreshold, warn) ?? onCommitLogStop(parsed, warn);
     case 'pre-compact':
-      return onPreCompact(parsed, warn);
+      onPreCompact(parsed, warn);
+      return null;
     case 'session-start':
       return onSessionStart(parsed, warn);
     default:
