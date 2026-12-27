@@ -202,6 +202,24 @@ function checkCodexCli() {
   };
 }
 
+const PLAN_LIST_CAP = 20;
+
+/** 直近に更新された未完了プランのファイル名を、新しい順に返す。フォルダが無ければ空。 */
+function listIncompletePlans(planDir) {
+  if (planDir === null || !fs.existsSync(planDir)) return [];
+  const entries = fs
+    .readdirSync(planDir)
+    .filter((f) => f.endsWith('.md') && !f.startsWith('index.'))
+    .map((f) => ({
+      file: f,
+      content: fs.readFileSync(path.join(planDir, f), 'utf8'),
+      mtime: fs.statSync(path.join(planDir, f)).mtimeMs,
+    }));
+  const byRecency = new Map(entries.map((e) => [e.file, e.mtime]));
+  const recent = filterRecentEntries(entries, Date.now(), PLAN_RECENT_DAYS);
+  return findIncompletePlans(recent).sort((a, b) => (byRecency.get(b) ?? 0) - (byRecency.get(a) ?? 0));
+}
+
 /** 副作用のある収集系。checks（必須/任意）と info（事前調査）を返す。 */
 function collectChecks({ workspaceRoot, docsRoot, skillDir }) {
   const checks = [];
@@ -209,11 +227,13 @@ function collectChecks({ workspaceRoot, docsRoot, skillDir }) {
   const inRepo = tryExec('git', ['-C', workspaceRoot, 'rev-parse', '--is-inside-work-tree']) === 'true';
   const hasDevelop =
     inRepo && tryExec('git', ['-C', workspaceRoot, 'rev-parse', '--verify', '--quiet', 'develop']) !== null;
+  let developDetail = 'git リポジトリ外';
+  if (inRepo) developDetail = hasDevelop ? 'git リポジトリ・develop ブランチあり' : 'develop ブランチ無し';
   checks.push({
     id: 'git-develop',
     kind: 'required',
     passed: hasDevelop,
-    detail: inRepo ? (hasDevelop ? 'git リポジトリ・develop ブランチあり' : 'develop ブランチ無し') : 'git リポジトリ外',
+    detail: developDetail,
   });
 
   const docsDirs = ['proposal', 'plan', 'spec'];
@@ -248,41 +268,21 @@ function collectChecks({ workspaceRoot, docsRoot, skillDir }) {
         : `欠落: ${missing.join(', ')}`,
   });
 
-  checks.push(checkCodexCli());
-
   const agentCore = fs.existsSync(path.join(workspaceRoot, 'packages', 'agent-core', 'package.json'));
-  checks.push({
-    id: 'agent-core',
-    kind: 'optional',
-    passed: agentCore,
-    detail: agentCore
-      ? 'packages/agent-core あり（回転ヘルパ利用可）'
-      : 'agent-core なし（回転は手動合算・タスク数上限でフォールバック）',
-  });
+  checks.push(
+    checkCodexCli(),
+    {
+      id: 'agent-core',
+      kind: 'optional',
+      passed: agentCore,
+      detail: agentCore
+        ? 'packages/agent-core あり（回転ヘルパ利用可）'
+        : 'agent-core なし（回転は手動合算・タスク数上限でフォールバック）',
+    },
+    checkSessions(workspaceRoot),
+  );
 
-  checks.push(checkSessions(workspaceRoot));
-
-  const planDir = docsRoot ? path.join(docsRoot, 'plan') : null;
-  const PLAN_LIST_CAP = 20;
-  let incompletePlans = [];
-  let incompletePlanTotal = 0;
-  if (planDir !== null && fs.existsSync(planDir)) {
-    const entries = fs
-      .readdirSync(planDir)
-      .filter((f) => f.endsWith('.md') && !f.startsWith('index.'))
-      .map((f) => ({
-        file: f,
-        content: fs.readFileSync(path.join(planDir, f), 'utf8'),
-        mtime: fs.statSync(path.join(planDir, f)).mtimeMs,
-      }));
-    const byRecency = new Map(entries.map((e) => [e.file, e.mtime]));
-    const recent = filterRecentEntries(entries, Date.now(), PLAN_RECENT_DAYS);
-    const all = findIncompletePlans(recent).sort(
-      (a, b) => (byRecency.get(b) ?? 0) - (byRecency.get(a) ?? 0),
-    );
-    incompletePlanTotal = all.length;
-    incompletePlans = all.slice(0, PLAN_LIST_CAP);
-  }
+  const allPlans = listIncompletePlans(docsRoot ? path.join(docsRoot, 'plan') : null);
 
   const info = {
     branch: inRepo ? tryExec('git', ['-C', workspaceRoot, 'branch', '--show-current']) : null,
@@ -291,8 +291,8 @@ function collectChecks({ workspaceRoot, docsRoot, skillDir }) {
           .split('\n')
           .filter(Boolean).length
       : null,
-    incompletePlans,
-    incompletePlanTotal,
+    incompletePlans: allPlans.slice(0, PLAN_LIST_CAP),
+    incompletePlanTotal: allPlans.length,
     incompletePlanWindowDays: PLAN_RECENT_DAYS,
   };
 
@@ -357,6 +357,33 @@ function formatHeadline({ ok, cachedAt, degraded = [], others }) {
   return '[dev-cycle preflight] OK';
 }
 
+function printCachedReport(summary, sessions, codex) {
+  console.log(formatHeadline({ ...summary, cachedAt: summary.checkedAt, others: sessions.others }));
+  // 警告の先頭行は縮退の一覧を持たないため、別の行で出す（ルート宣言に書く材料）。
+  if (sessions.others >= 1) console.log(`  - 縮退: ${summary.degraded.join(', ') || 'なし'}`);
+  console.log(`  - ${sessions.id}: ${sessions.detail}`);
+  console.log(`  - ${codex.id}: ${codex.detail}`);
+}
+
+function checkMark(check) {
+  if (check.passed) return 'ok';
+  return check.kind === 'required' ? 'NG(必須)' : '縮退(任意)';
+}
+
+function printFullReport(marker, markerPath) {
+  const { checks, info } = marker;
+  const sessions = checks.find((check) => check.id === 'session-claims');
+  console.log(formatHeadline({ ok: marker.ok, others: sessions.others }));
+  for (const c of checks) console.log(`  - ${c.id}: ${checkMark(c)} — ${c.detail}`);
+  const planHead = info.incompletePlans.slice(0, 5);
+  const more = info.incompletePlanTotal > planHead.length ? ' ほか' : '';
+  const plans = planHead.length > 0 ? `（新しい順: ${planHead.join(', ')}${more}）` : '';
+  console.log(
+    `  - 事前調査: branch=${info.branch ?? '-'} / 未コミット ${info.dirtyFiles ?? '-'} 件 / 未完了プラン ${info.incompletePlanTotal} 件（直近 ${info.incompletePlanWindowDays} 日に更新）${plans}`,
+  );
+  console.log(`  マーカー: ${markerPath}`);
+}
+
 function main(argv) {
   const args = argv.slice(2);
   const readOpt = (name, fallback) => {
@@ -373,39 +400,15 @@ function main(argv) {
       const sessions = checkSessions(workspaceRoot);
       const codex = checkCodexCli();
       const summary = summarizeCached(cached, sessions, codex);
-      if (asJson) {
-        console.log(JSON.stringify(summary, null, 2));
-      } else {
-        console.log(formatHeadline({ ...summary, cachedAt: summary.checkedAt, others: sessions.others }));
-        // 警告の先頭行は縮退の一覧を持たないため、別の行で出す（ルート宣言に書く材料）。
-        if (sessions.others >= 1) console.log(`  - 縮退: ${summary.degraded.join(', ') || 'なし'}`);
-        console.log(`  - ${sessions.id}: ${sessions.detail}`);
-        console.log(`  - ${codex.id}: ${codex.detail}`);
-      }
+      if (asJson) console.log(JSON.stringify(summary, null, 2));
+      else printCachedReport(summary, sessions, codex);
       return 0;
     }
   }
 
   const { marker, markerPath } = runPreflight({ workspaceRoot, docsRoot });
-  if (asJson) {
-    console.log(JSON.stringify(marker, null, 2));
-  } else {
-    const sessions = marker.checks.find((check) => check.id === 'session-claims');
-    console.log(formatHeadline({ ok: marker.ok, others: sessions.others }));
-    for (const c of marker.checks) {
-      const mark = c.passed ? 'ok' : c.kind === 'required' ? 'NG(必須)' : '縮退(任意)';
-      console.log(`  - ${c.id}: ${mark} — ${c.detail}`);
-    }
-    const planHead = marker.info.incompletePlans.slice(0, 5);
-    console.log(
-      `  - 事前調査: branch=${marker.info.branch ?? '-'} / 未コミット ${marker.info.dirtyFiles ?? '-'} 件 / 未完了プラン ${marker.info.incompletePlanTotal} 件（直近 ${marker.info.incompletePlanWindowDays} 日に更新）${
-        planHead.length > 0
-          ? `（新しい順: ${planHead.join(', ')}${marker.info.incompletePlanTotal > planHead.length ? ' ほか' : ''}）`
-          : ''
-      }`,
-    );
-    console.log(`  マーカー: ${markerPath}`);
-  }
+  if (asJson) console.log(JSON.stringify(marker, null, 2));
+  else printFullReport(marker, markerPath);
   return marker.ok ? 0 : 1;
 }
 

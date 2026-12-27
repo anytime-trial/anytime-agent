@@ -20,8 +20,7 @@
   const paintsOwnColor = (el) => {
     const color = getComputedStyle(el).color;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = walker.nextNode())) {
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!n.textContent.trim()) continue;
       const p = n.parentElement;
       if (p && visible(p) && getComputedStyle(p).color === color) return true;
@@ -41,7 +40,7 @@
       continue;
     }
     for (const rule of rules || []) {
-      if (rule.selectorText && rule.selectorText.includes(':root')) {
+      if (rule.selectorText?.includes(':root')) {
         for (const prop of rule.style) {
           if (prop.startsWith('--')) customProps[prop] = rule.style.getPropertyValue(prop).trim();
         }
@@ -96,9 +95,8 @@
   // 要素を走査して color を数えると、テキストを持たないラッパーの色まで拾ってしまう。
   {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let n;
     let counted = 0;
-    while ((n = walker.nextNode()) && counted < MAX_ELEMENTS * 2) {
+    for (let n = walker.nextNode(); n && counted < MAX_ELEMENTS * 2; n = walker.nextNode()) {
       if (!n.textContent.trim()) continue;
       const p = n.parentElement;
       if (!p || !visible(p)) continue;

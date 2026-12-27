@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Agent Note: a page whose `title` is empty no longer shows the next front matter line or a stray quotation mark as its title.
+- The output log now shows the contents of errors that are not `Error` objects instead of `[object Object]`.
+- Bundled skill `anytime-cross-review`: code fences are now recognized when the Codex output uses CRLF line endings.
+
 ## [2.3.2] - 2026-12-26
 
 ### Changed
