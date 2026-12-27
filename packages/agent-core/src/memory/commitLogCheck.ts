@@ -93,7 +93,7 @@ function writeState(path: string, state: CommitLogState, now: number): void {
  */
 function recordedBlocks(recordsDir: string, sessionId: string): string[] {
   // 「（時刻は UTC）」などの注記が続くことがある。前方が同じだけの別の ID とは区別する。
-  const marker = new RegExp(`セッション ID: ${sessionId}(?![\\w-])`);
+  const marker = new RegExp(String.raw`セッション ID: ${sessionId}(?![\w-])`);
   const hashes: string[] = [];
   for (const task of readdirSync(recordsDir, { withFileTypes: true })) {
     const path = join(recordsDir, task.name, 'log.md');

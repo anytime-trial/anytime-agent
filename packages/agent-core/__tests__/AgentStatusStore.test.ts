@@ -117,7 +117,7 @@ describe('AgentStatusStore', () => {
     });
     store.upsertEditing({ sessionId: 's1', plannedEdits: ['/ws/p1.ts', '/ws/p2.ts'] });
     const row = store.queryOne('s1');
-    expect(row!.sessionEdits.length).toBe(1);
+    expect(row!.sessionEdits).toHaveLength(1);
     expect(row!.plannedEdits).toEqual(['/ws/p1.ts', '/ws/p2.ts']);
   });
 

@@ -149,9 +149,9 @@ describe('loop state persistence', () => {
     for (let i = 0; i < LOOP_WINDOW + 10; i++) {
       state = evaluateLoop(state, `sig-${i}`).state;
     }
-    expect(state.signatures.length).toBe(LOOP_WINDOW);
+    expect(state.signatures).toHaveLength(LOOP_WINDOW);
     writeLoopState(dir, 's', state);
-    expect(readLoopState(dir, 's').signatures.length).toBe(LOOP_WINDOW);
+    expect(readLoopState(dir, 's').signatures).toHaveLength(LOOP_WINDOW);
   });
 
   it('sanitizes session ids so paths cannot escape the loop-state dir', () => {
@@ -159,7 +159,7 @@ describe('loop state persistence', () => {
     // dir の外にファイルが作られていないこと + loop-state 配下に収まっていること
     expect(existsSync(join(dir, '..', 'evil.json'))).toBe(false);
     const files = readdirSync(join(dir, 'loop-state'));
-    expect(files.length).toBe(1);
+    expect(files).toHaveLength(1);
     expect(files[0]).not.toContain('..');
   });
 
