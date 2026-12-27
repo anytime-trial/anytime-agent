@@ -170,6 +170,9 @@ function checkVerifyCommand(command, workspace) {
   }
   const unchecked = { available: true, checked: false, status: 'unchecked' };
 
+  // 複数行のコマンドは先頭の行しか検査できない。
+  if (/[\r\n]/.test(command.trim())) return unchecked;
+
   // 先頭の `cd <dir> &&` だけは移動先を起点にして読む。それ以外の連結は一部しか
   // 検査できないため、ok と言わず unchecked にする。
   const moved = splitLeadingCd(command.trim());

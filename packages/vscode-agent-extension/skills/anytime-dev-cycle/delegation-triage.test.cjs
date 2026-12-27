@@ -163,6 +163,18 @@ describe('checkVerifyCommand', () => {
     }
   });
 
+  it('改行でつないだコマンドは、先頭だけを見て ok や ng にせず unchecked にする', () => {
+    for (const command of [
+      'npm run compile\nmissing-command',
+      'npm run compile -- x\nmissing-command',
+      'npx jest tests/unit.test.cjs\nmissing-command',
+      'cd packages/agent-dir && npm run test -- x\nmissing-command',
+      'cd nope && npm test\nmissing-command',
+    ]) {
+      expect(checkVerifyCommand(command, workspace).status).toBe('unchecked');
+    }
+  });
+
   it('連結したコマンドは一部だけを見て ok にせず unchecked にする', () => {
     expect(checkVerifyCommand('npx jest tests/unit.test.cjs && node other.cjs', workspace).status).toBe('unchecked');
   });
