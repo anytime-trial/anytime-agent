@@ -694,12 +694,8 @@ function parsePsTable(text) {
 }
 
 function parseWinProcessJson(text) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text.replace(/^\\uFEFF/, ''));
-  } catch {
-    return [];
-  }
+  // 読めない出力は例外のまま呼び出し側へ渡す。ここで握ると、失敗の理由を debug で出せない。
+  const parsed = JSON.parse(text.replace(/^\\uFEFF/, ''));
   const rows = [];
   for (const entry of Array.isArray(parsed) ? parsed : [parsed]) {
     // 形の違う行は 1 件だけ捨てる。全体を捨てると、無関係なプロセス 1 件で解決が止まる。
@@ -768,50 +764,63 @@ function isPositivePid(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+// 保存値を読む。使えるなら { pids }（pids が null なら、失敗を保存済み）、使えなければ null。
+function readPidCache({ cacheFile, now, bootTime, isAlive, debug }) {
+  let cached;
+  try {
+    // OS の起動より前の保存値は捨てる。再起動で PID は振り直され、生存確認だけでは別のプロセスを指し得る。
+    if (fs.statSync(cacheFile).mtimeMs < bootTime) return null;
+    cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  } catch (err) {
+    // 保存前（ENOENT）は正常系なので、debug でも出さない。
+    if (debug && err?.code !== 'ENOENT') warn('PID cache read failed: ' + (err?.message ?? String(err)));
+    return null;
+  }
+  // 一時フォルダのファイルは他のプロセスも書ける。正の整数だけを通す（値は hover の Markdown に出る）。
+  if (isPositivePid(cached?.pid) && isAlive(cached.pid)) {
+    return { pids: { pid: cached.pid, terminalPid: isPositivePid(cached.terminalPid) ? cached.terminalPid : undefined } };
+  }
+  const sinceFailure = now - cached?.failedAt;
+  return sinceFailure >= 0 && sinceFailure < PID_FAILURE_TTL_MS ? { pids: null } : null;
+}
+
 // SHORTCUT: 終わったセッションのキャッシュを消さない. ceiling: 1 セッションにつき数十バイトのファイル 1 つ. upgrade: 一時フォルダの肥大が報告されたら、書き込み時に古いファイルを消す.
-function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, listProcesses, isAlive, debug }) {
-  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
-  const cacheFile = path.join(cacheDir, sessionId + '.json');
+function writePidCache(cacheFile, value, debug) {
+  // 同時に走るフックが途中まで書いた JSON を読まないよう、別名で書いてから置き換える。
+  const temporaryPath = cacheFile + '.' + randomUUID() + '.tmp';
   try {
-    const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    // 一時フォルダのファイルは他のプロセスも書ける。正の整数だけを通す（値は hover の Markdown に出る）。
-    if (isPositivePid(cached?.pid) && isAlive(cached.pid)) {
-      return { pid: cached.pid, terminalPid: isPositivePid(cached.terminalPid) ? cached.terminalPid : undefined };
-    }
-    const sinceFailure = now - cached?.failedAt;
-    if (sinceFailure >= 0 && sinceFailure < PID_FAILURE_TTL_MS) return null;
-  } catch (err) {
-    if (debug) warn('PID cache read failed: ' + (err?.message ?? String(err)));
-  }
-
-  let result = null;
-  try {
-    result = findSessionPids(listProcesses(platform), startPid, platform);
-  } catch (err) {
-    if (debug) warn('Process listing failed: ' + (err?.message ?? String(err)));
-  }
-
-  let temporaryPath;
-  try {
-    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
-    // 同時に走るフックが途中まで書いた JSON を読まないよう、ファイルを置き換える。
-    temporaryPath = cacheFile + '.' + randomUUID() + '.tmp';
-    fs.writeFileSync(temporaryPath, JSON.stringify(result ?? { failedAt: now }), { mode: 0o600, flag: 'wx' });
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(temporaryPath, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
     fs.renameSync(temporaryPath, cacheFile);
   } catch (err) {
     if (debug) warn('PID cache write failed: ' + (err?.message ?? String(err)));
-    if (temporaryPath && err?.code !== 'EEXIST') {
-      try {
-        fs.rmSync(temporaryPath, { force: true });
-      } catch (cleanupErr) {
-        if (debug) warn('PID cache cleanup failed: ' + (cleanupErr?.message ?? String(cleanupErr)));
-      }
+    try {
+      fs.rmSync(temporaryPath, { force: true });
+    } catch (cleanupErr) {
+      if (debug) warn('PID cache cleanup failed: ' + (cleanupErr?.message ?? String(cleanupErr)));
     }
   }
+}
+
+function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
+  const cacheFile = path.join(cacheDir, sessionId + '.json');
+  const hit = readPidCache({ cacheFile, now, bootTime, isAlive, debug });
+  if (hit !== null) return hit.pids;
+
+  let result = null;
+  try {
+    const rows = listProcesses(platform);
+    result = findSessionPids(rows, startPid, platform);
+    if (result === null && debug) warn('claude process not found among ' + rows.length + ' processes');
+  } catch (err) {
+    if (debug) warn('Process listing failed: ' + (err?.message ?? String(err)));
+  }
+  writePidCache(cacheFile, result ?? { failedAt: now }, debug);
   return result;
 }
 
-function listProcesses(platform) {
+function listProcesses(platform, exec = execFileSync) {
   const options = {
     timeout: PROCESS_LIST_TIMEOUT_MS,
     windowsHide: true,
@@ -827,10 +836,10 @@ function listProcesses(platform) {
       '-NoProfile', '-NonInteractive', '-NoLogo', '-Command',
       '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress',
     ];
-    return parseWinProcessJson(execFileSync(executable, args, options).toString('utf8'));
+    return parseWinProcessJson(exec(executable, args, options).toString('utf8'));
   }
   if (platform === 'darwin') {
-    return parsePsTable(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm='], options).toString('utf8'));
+    return parsePsTable(exec('/bin/ps', ['-axo', 'pid=,ppid=,comm='], options).toString('utf8'));
   }
   return [];
 }
@@ -854,6 +863,7 @@ function resolvePids(sessionId) {
         cacheDir: path.join(os.tmpdir(), 'anytime-agent-pids'),
         startPid: process.pid,
         now: Date.now(),
+        bootTime: Date.now() - os.uptime() * 1000,
         listProcesses,
         isAlive,
         debug: process.env.ANYTIME_AGENT_DEBUG === '1',
