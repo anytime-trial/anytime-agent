@@ -280,6 +280,7 @@ describe('setupClaudeHooks', () => {
       findSessionPids: (rows: Row[], startPid: number, platform: string) => SessionPids | null;
       resolvePidsCached: (opts: CacheOptions) => SessionPids | null;
       dropPidCache: (opts: Pick<CacheOptions, 'sessionId' | 'cacheDir' | 'debug'>) => void;
+      refreshPidsCached: (opts: CacheOptions) => { pids: SessionPids | null } | null;
     };
 
     function loadPidFunctions(warn = jest.fn()): PidFunctions {
@@ -294,7 +295,7 @@ describe('setupClaudeHooks', () => {
       expect(sessionPattern).toBeDefined();
       // eslint-disable-next-line @typescript-eslint/no-implied-eval
       return new Function('fs', 'path', 'warn', 'randomUUID', sessionPattern + '\n' + mjs.slice(start, end)
-        + '\nreturn { parsePsTable, parsePsArgs, parseWinProcessJson, findSessionPids, resolvePidsCached, listProcesses, dropPidCache };')(
+        + '\nreturn { parsePsTable, parsePsArgs, parseWinProcessJson, findSessionPids, resolvePidsCached, refreshPidsCached, listProcesses, dropPidCache };')(
         fs, path, warn, require('node:crypto').randomUUID,
       );
     }
@@ -306,10 +307,17 @@ describe('setupClaudeHooks', () => {
       row(50, 20, 'claude.exe'), row(70, 50, 'node.exe'),
     ];
 
-    test('ツール終了時は POST の成否が確定してから PID キャッシュを作る', () => {
+    test('ツール終了時は状態を送ってから一覧を取り、取った結果を送り直す', () => {
       loadPidFunctions();
       const main = readScript('agent-status-report.mjs').split('async function main()')[1];
-      expect(main).toMatch(/worker post failed[^\n]*\n  \}[\s\S]*?if \(mode === 'edit-end' \|\| mode === 'bash-end'\) \{\s+if \(usesPidCache\(\)\) resolvePids\(body\.sessionId, \{ cacheOnly: false \}\);/);
+      const sent = main.indexOf('await postStatus(wk, body);');
+      const refreshed = main.indexOf('refreshPidsCached(pidCacheOptions(body.sessionId))');
+      expect(sent).toBeGreaterThanOrEqual(0);
+      expect(refreshed).toBeGreaterThan(sent);
+      // 解決できなかった PID は null で送る。省略すると、ワーカーは再開前の PID を保持する。
+      expect(main.slice(refreshed)).toMatch(
+        /if \(refreshed !== null\) \{\s+await postStatus\(wk, \{\s+sessionId: body\.sessionId,\s+pid: refreshed\.pids\?\.pid \?\? null,\s+terminalPid: refreshed\.pids\?\.terminalPid \?\? null,/,
+      );
     });
 
     test('ps の args は空白を含むコマンドラインを保持し、不正な行を除く', () => {
@@ -373,7 +381,7 @@ describe('setupClaudeHooks', () => {
           .mockReturnValueOnce(Buffer.from(' 99 unrelated\n 50 node claude-code/cli.js\n'));
         expect(listProcesses('darwin', fake)).toEqual([row(50, 20, 'node', 'node claude-code/cli.js'), row(20, 1, 'zsh')]);
         expect(fake.mock.calls.map(([file, args]) => [file, args])).toEqual([
-          ['/bin/ps', ['-axo', 'pid=,ppid=,comm=']], ['/bin/ps', ['-axo', 'pid=,args=']],
+          ['/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm=']], ['/bin/ps', ['-axww', '-o', 'pid=,args=']],
         ]);
       });
 
@@ -513,6 +521,24 @@ describe('setupClaudeHooks', () => {
         resolvePidsCached(opts);
         dropPidCache({ ...opts, sessionId: './' + opts.sessionId });
         expect(readCache(opts.sessionId)).toEqual({ pid: 50, terminalPid: 20 });
+      });
+
+      test('取り直しは、保存値が使えるときは何もせず、使えないときだけ一覧を取って結果を返す', () => {
+        const { refreshPidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        expect(refreshPidsCached(opts)).toEqual({ pids: { pid: 50, terminalPid: 20 } });
+        expect(refreshPidsCached(opts)).toBeNull();
+        expect(opts.listProcesses).toHaveBeenCalledTimes(1);
+      });
+
+      test('取り直しに失敗したら pids を null で返し、失敗の保存中は取り直さない', () => {
+        const { refreshPidsCached } = loadPidFunctions();
+        const opts = cacheOptions();
+        opts.listProcesses.mockReturnValue([]);
+        expect(refreshPidsCached(opts)).toEqual({ pids: null });
+        expect(refreshPidsCached(opts)).toBeNull();
+        expect(refreshPidsCached({ ...opts, sessionId: '../x' })).toBeNull();
+        expect(opts.listProcesses).toHaveBeenCalledTimes(1);
       });
 
       test('読み取り専用でキャッシュが無ければ一覧取得も書き込みもしない', () => {

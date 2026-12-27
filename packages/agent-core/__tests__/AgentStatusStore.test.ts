@@ -55,6 +55,16 @@ describe('AgentStatusStore', () => {
     expect(row!.handoffAt).toBeNull();
   });
 
+  it('upsertEditing は、省略された PID を保持し、null の PID を消す', () => {
+    store.upsertEditing({ sessionId: 'pid-1', pid: 4321, terminalPid: 4300 });
+    store.upsertEditing({ sessionId: 'pid-1', editing: true });
+    expect(store.queryOne('pid-1')).toMatchObject({ pid: 4321, terminalPid: 4300 });
+    store.upsertEditing({ sessionId: 'pid-1', pid: 5000, terminalPid: null });
+    expect(store.queryOne('pid-1')).toMatchObject({ pid: 5000, terminalPid: null });
+    store.upsertEditing({ sessionId: 'pid-1', pid: null });
+    expect(store.queryOne('pid-1')).toMatchObject({ pid: null, terminalPid: null });
+  });
+
   it('upsertEditing は同一セッションを更新する（編集系のみ）', () => {
     store.upsertEditing({
       sessionId: 's1',

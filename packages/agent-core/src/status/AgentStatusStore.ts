@@ -218,8 +218,9 @@ export class AgentStatusStore {
     const file = input.file ?? prev?.file ?? '';
     const branch = input.branch ?? prev?.branch ?? '';
     const workspacePath = input.workspacePath ?? prev?.workspacePath ?? '';
-    const pid = input.pid ?? prev?.pid ?? null;
-    const terminalPid = input.terminalPid ?? prev?.terminalPid ?? null;
+    // null は「不明になった」の明示で、既存値を消す。?? では null と省略を区別できない。
+    const pid = input.pid === undefined ? (prev?.pid ?? null) : input.pid;
+    const terminalPid = input.terminalPid === undefined ? (prev?.terminalPid ?? null) : input.terminalPid;
 
     let sessionEdits: AgentSessionRow['sessionEdits'] = input.clearEdits
       ? []

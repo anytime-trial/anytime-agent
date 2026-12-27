@@ -845,7 +845,10 @@ function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootT
   const hit = readPidCache({ cacheFile, now, bootTime, isAlive, debug });
   if (hit !== null) return hit.pids;
   if (cacheOnly) return null;
+  return listAndCachePids({ cacheFile, platform, startPid, now, listProcesses, debug });
+}
 
+function listAndCachePids({ cacheFile, platform, startPid, now, listProcesses, debug }) {
   let result = null;
   try {
     const rows = listProcesses(platform);
@@ -856,6 +859,14 @@ function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootT
   }
   writePidCache(cacheFile, result ?? { failedAt: now }, debug);
   return result;
+}
+
+// 保存値が使えないときだけ一覧を取る。取ったら { pids }（失敗は pids が null）、取らなければ null。
+function refreshPidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
+  const cacheFile = path.join(cacheDir, sessionId + '.json');
+  if (readPidCache({ cacheFile, now, bootTime, isAlive, debug }) !== null) return null;
+  return { pids: listAndCachePids({ cacheFile, platform, startPid, now, listProcesses, debug }) };
 }
 
 function listProcesses(platform, exec = execFileSync) {
@@ -878,11 +889,12 @@ function listProcesses(platform, exec = execFileSync) {
   }
   if (platform === 'darwin') {
     // comm と args はどちらも空白を含み得るため、同じ出力から列を切り分けられない。
+    // -ww が無いと、端末につながらない ps は行を 79 桁で切り、長いパスの cli.js を落とす。
     const startedAt = performance.now();
-    const rows = parsePsTable(exec('/bin/ps', ['-axo', 'pid=,ppid=,comm='], options).toString('utf8'));
+    const rows = parsePsTable(exec('/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm='], options).toString('utf8'));
     const remaining = Math.floor(PROCESS_LIST_TIMEOUT_MS - (performance.now() - startedAt));
     if (remaining <= 0) throw new Error('Process listing timed out');
-    const argsByPid = parsePsArgs(exec('/bin/ps', ['-axo', 'pid=,args='], { ...options, timeout: remaining }).toString('utf8'));
+    const argsByPid = parsePsArgs(exec('/bin/ps', ['-axww', '-o', 'pid=,args='], { ...options, timeout: remaining }).toString('utf8'));
     return rows.map((row) => ({ ...row, commandLine: argsByPid.get(row.pid) ?? '' }));
   }
   return [];
@@ -901,23 +913,23 @@ function usesPidCache() {
   return !HAS_PROCFS && (process.platform === 'win32' || process.platform === 'darwin');
 }
 
+function pidCacheOptions(sessionId) {
+  return {
+    sessionId,
+    platform: process.platform,
+    cacheDir: PID_CACHE_DIR,
+    startPid: process.pid,
+    now: Date.now(),
+    bootTime: Date.now() - os.uptime() * 1000,
+    listProcesses,
+    isAlive,
+    debug: process.env.ANYTIME_AGENT_DEBUG === '1',
+  };
+}
+
 function resolvePids(sessionId, { cacheOnly }) {
   if (!HAS_PROCFS) {
-    const platform = process.platform;
-    if (usesPidCache()) {
-      return resolvePidsCached({
-        sessionId,
-        platform,
-        cacheDir: PID_CACHE_DIR,
-        cacheOnly,
-        startPid: process.pid,
-        now: Date.now(),
-        bootTime: Date.now() - os.uptime() * 1000,
-        listProcesses,
-        isAlive,
-        debug: process.env.ANYTIME_AGENT_DEBUG === '1',
-      });
-    }
+    if (usesPidCache()) return resolvePidsCached({ ...pidCacheOptions(sessionId), cacheOnly });
     return null;
   }
   let current = process.pid;
@@ -1003,6 +1015,30 @@ function buildBody(mode, input, cwd, root, branch) {
     return { sessionId: sid, plannedEdits: planned };
   }
   return null;
+}
+
+async function postStatus(wk, body) {
+  try {
+    // タイムアウト必須。TCP 接続を受けるが応答しないワーカーに対し、素の fetch は
+    // 15 秒経っても resolve しないことを実測済み（フックがそのまま待たされる）。
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WORKER_TIMEOUT_MS);
+    try {
+      await fetch(\`\${wk.url}/api/agent-status/edit\`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: \`Bearer \${wk.token}\`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    warn(\`worker post failed: \${err.message}\`);
+  }
 }
 
 async function main() {
@@ -1131,30 +1167,18 @@ async function main() {
   const body = buildBody(mode, input, cwd, wk.root, branch);
   if (!body) process.exit(0);
 
-  try {
-    // タイムアウト必須。TCP 接続を受けるが応答しないワーカーに対し、素の fetch は
-    // 15 秒経っても resolve しないことを実測済み（フックがそのまま待たされる）。
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), WORKER_TIMEOUT_MS);
-    try {
-      await fetch(\`\${wk.url}/api/agent-status/edit\`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: \`Bearer \${wk.token}\`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
+  await postStatus(wk, body);
+  // 一覧取得で状態送信を待たせない。フックが上限で打ち切られても、失うのは PID の保存と送信だけ。
+  if ((mode === 'edit-end' || mode === 'bash-end') && usesPidCache()) {
+    const refreshed = refreshPidsCached(pidCacheOptions(body.sessionId));
+    // ワーカーは省略された PID を保持する。解決に失敗したときも null を送らないと、再開前のプロセスの PID が hover に残る。
+    if (refreshed !== null) {
+      await postStatus(wk, {
+        sessionId: body.sessionId,
+        pid: refreshed.pids?.pid ?? null,
+        terminalPid: refreshed.pids?.terminalPid ?? null,
       });
-    } finally {
-      clearTimeout(timer);
     }
-  } catch (err) {
-    warn(\`worker post failed: \${err.message}\`);
-  }
-  // 一覧取得で状態送信を待たせない。フックが上限で打ち切られても、失うのは PID の保存だけ。
-  if (mode === 'edit-end' || mode === 'bash-end') {
-    if (usesPidCache()) resolvePids(body.sessionId, { cacheOnly: false });
   }
 }
 
