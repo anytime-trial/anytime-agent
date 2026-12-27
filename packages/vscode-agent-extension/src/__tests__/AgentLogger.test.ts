@@ -59,6 +59,12 @@ describe('AgentLogger', () => {
     expect(channel.appendLine.mock.calls[0][0]).toContain('bad: string-error');
   });
 
+  test('error with a plain object shows its contents', () => {
+    AgentLogger.error('bad', { code: 'EACCES' });
+    expect(channel.appendLine).toHaveBeenCalledTimes(1);
+    expect(channel.appendLine.mock.calls[0][0]).toContain("bad: { code: 'EACCES' }");
+  });
+
   test('error with falsy err skips detail and stack', () => {
     AgentLogger.error('bare');
     expect(channel.appendLine).toHaveBeenCalledTimes(1);

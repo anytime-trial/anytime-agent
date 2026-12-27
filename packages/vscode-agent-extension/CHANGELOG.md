@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-27
+
+### Added
+
+- Agent mapping: the session hover now shows the PID and the terminal PID on Windows and macOS too. The process list is collected after the first Edit, Write, or Bash call finishes and its PostToolUse status is sent, so collection does not delay tool execution or status reporting; the hook then sends the PIDs in a second update. Collection can hold the step after that tool call for up to 3 seconds. On Windows the hook uses PowerShell (`Get-CimInstance Win32_Process`) and takes the topmost shell above the Claude process as the terminal, so an intermediate `cmd.exe` or `node.exe` does not shift it. On macOS it uses `ps` and also detects the npm installation running under Node. The result is cached per session in the OS temp folder and cleared whenever the session starts or resumes; if the PIDs cannot be resolved again, the hover drops the old ones instead of keeping them. After a resume, the old PIDs can remain in the hover until that first call finishes. Failures are cached for 10 minutes and warnings are shown only with `ANYTIME_AGENT_DEBUG=1`. The collision check between concurrent sessions still works only on Linux and WSL.
+
+### Fixed
+
+- Agent Note: a page whose `title` is empty no longer shows the next front matter line or a stray quotation mark as its title.
+- The output log now shows the contents of errors that are not `Error` objects instead of `[object Object]`.
+- Bundled skill `anytime-cross-review`: code fences are now recognized when the Codex output uses CRLF line endings.
+
 ## [2.3.2] - 2026-12-26
 
 ### Changed

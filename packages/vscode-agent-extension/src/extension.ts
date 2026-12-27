@@ -112,6 +112,27 @@ function gitActivitySignatureOf(result: { readonly rows: readonly GitActivityRow
   return `${result.failed ? 'failed' : 'ok'}:${result.rows.length}:${maxId}`;
 }
 
+/** 警告に添える、直近のスナップショットの説明。無いか引けなければ空文字。 */
+function latestSnapshotHint(repoRoot: string, logger: Pick<typeof AgentLogger, 'warn'>): string {
+  try {
+    const latest = listWorkSnapshots(repoRoot)[0];
+    if (latest === undefined) return '';
+    return `（直近スナップショット: ${formatLocalDateTime(latest.createdAt) ?? '時刻不明'} / ${latest.fileCount} files）`;
+  } catch (err) {
+    // スナップショットの引き当て失敗で警告そのものを落とさない（警告こそが本来の目的）
+    logger.warn(
+      `[work-snapshot] hint lookup failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
+    );
+    return '';
+  }
+}
+
+function describeActor(row: GitActivityRow): string {
+  if (row.attribution === 'claude') return `Claude セッション ${row.sessionId ?? '(不明)'}`;
+  if (row.attribution === 'agent') return `エージェント ${row.agentKind ?? '(不明)'}`;
+  return '人間（ターミナル / 別 IDE）';
+}
+
 async function warnOnDestructiveGitOps(
   rows: readonly GitActivityRow[],
   context: vscode.ExtensionContext,
@@ -126,29 +147,10 @@ async function warnOnDestructiveGitOps(
 
   // 添え書きはループ不変。ループ内で引くと、未通知の破壊的操作が N 件あるたびに同期の
   // git for-each-ref が N 回走り、拡張ホストをその分ブロックする。
-  let hint = '';
-  if (snapshotRepoRoot !== null) {
-    try {
-      const latest = listWorkSnapshots(snapshotRepoRoot)[0];
-      hint =
-        latest === undefined
-          ? ''
-          : `（直近スナップショット: ${formatLocalDateTime(latest.createdAt) ?? '時刻不明'} / ${latest.fileCount} files）`;
-    } catch (err) {
-      // スナップショットの引き当て失敗で警告そのものを落とさない（警告こそが本来の目的）
-      logger.warn(
-        `[work-snapshot] hint lookup failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,
-      );
-    }
-  }
+  const hint = snapshotRepoRoot === null ? '' : latestSnapshotHint(snapshotRepoRoot, logger);
 
   for (const r of fresh) {
-    const who =
-      r.attribution === 'claude'
-        ? `Claude セッション ${r.sessionId ?? '(不明)'}`
-        : r.attribution === 'agent'
-          ? `エージェント ${r.agentKind ?? '(不明)'}`
-          : '人間（ターミナル / 別 IDE）';
+    const who = describeActor(r);
     // push は pre-push フックで記録するため「成否が確定する前」の観測になる（--dry-run や
     // リモート拒否で実際には起きないことがある）。断定せず「試行」と表現する。
     const verb = r.opType === 'push' ? '試行' : '検知';
@@ -202,7 +204,7 @@ function autoRefreshWorktreeOwnership(
   ];
 }
 
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export function activate(context: vscode.ExtensionContext): void {
   AgentLogger.info('Anytime Agent: activate');
 
   // === AiNote (Agent Note) === //
@@ -593,9 +595,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       );
     },
   );
-  context.subscriptions.push(showWorkSnapshots);
-
   context.subscriptions.push(
+    showWorkSnapshots,
     vscode.commands.registerCommand('anytime-agent.gitActivity.refresh', () => {
       gitActivityProvider.refresh();
     }),
@@ -727,7 +728,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
   );
 
-  void path.resolve;
 }
 
 export function deactivate(): void {

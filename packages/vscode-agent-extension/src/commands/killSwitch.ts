@@ -94,8 +94,9 @@ export async function releaseKillSwitch(deps: KillSwitchDeps): Promise<void> {
     return;
   }
   const scope = global?.active ? '' : `${sessions.length} session(s) stopped by loop detection, `;
+  const reason = state.reason ? `, reason: ${state.reason}` : '';
   const confirm = await vscode.window.showWarningMessage(
-    `Release Kill Switch? (${scope}activated: ${state.triggeredAt}${state.reason ? `, reason: ${state.reason}` : ''})`,
+    `Release Kill Switch? (${scope}activated: ${state.triggeredAt}${reason})`,
     { modal: true },
     RELEASE_LABEL,
   );

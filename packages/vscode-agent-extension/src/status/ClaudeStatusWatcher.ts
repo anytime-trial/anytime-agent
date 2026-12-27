@@ -22,9 +22,72 @@ interface SessionEnrichment {
   readonly tokens: number;
 }
 
+interface SessionLog {
+  readonly filePath: string;
+  readonly size: number;
+}
+
+/** 会話ログの行のうち、タイトルとトークン数の抽出に使う項目。 */
+interface TranscriptLine {
+  readonly type?: string;
+  readonly subtype?: string;
+  readonly aiTitle?: string;
+  readonly compactMetadata?: { readonly postTokens?: number };
+  readonly message?: {
+    readonly model?: string;
+    readonly usage?: {
+      readonly input_tokens?: number;
+      readonly cache_read_input_tokens?: number;
+      readonly cache_creation_input_tokens?: number;
+    };
+  };
+}
+
 interface ExtractedEnrichment {
   readonly title: string | null;
   readonly tokens: number | null;
+}
+
+const ENRICHMENT_MARKERS = ['"ai-title"', '"usage"', '"compact_boundary"'] as const;
+
+function titleOf(line: TranscriptLine): string | null {
+  return line.type === 'ai-title' && typeof line.aiTitle === 'string' && line.aiTitle ? line.aiTitle : null;
+}
+
+function tokensOf(line: TranscriptLine): number | null {
+  if (line.type === 'system' && line.subtype === 'compact_boundary') {
+    const postTokens = line.compactMetadata?.postTokens;
+    return typeof postTokens === 'number' ? postTokens : null;
+  }
+  const usage = line.message?.usage;
+  if (line.type !== 'assistant' || line.message?.model === '<synthetic>' || !usage) return null;
+  return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+}
+
+/** 行の並びから、最後に現れたタイトルとトークン数を取り出す。 */
+function extractFromLines(lines: readonly string[]): ExtractedEnrichment {
+  let title: string | null = null;
+  let tokens: number | null = null;
+  for (const line of lines) {
+    if (!ENRICHMENT_MARKERS.some((marker) => line.includes(marker))) continue;
+    try {
+      const parsed = JSON.parse(line) as TranscriptLine;
+      title = titleOf(parsed) ?? title;
+      tokens = tokensOf(parsed) ?? tokens;
+    } catch {
+      // 不完全な JSON 行は読み飛ばす。
+    }
+  }
+  return { title, tokens };
+}
+
+/** ファイルの末尾 readSize バイトを行に分ける。読み取り境界で切れた先頭の行は判定に使えないので捨てる。 */
+function readTailLines(fd: number, size: number, readSize: number): string[] {
+  const start = size - readSize;
+  const buffer = Buffer.alloc(readSize);
+  const bytesRead = fs.readSync(fd, buffer, 0, readSize, start);
+  const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
+  return start > 0 ? lines.slice(1) : lines;
 }
 
 /**
@@ -63,7 +126,7 @@ export class ClaudeStatusWatcher {
   }
 
   /** セッション行を削除する（ワーカー経由） */
-  async deleteSession(sessionId: string): Promise<boolean> {
+  deleteSession(sessionId: string): Promise<boolean> {
     return this.source.deleteSession(sessionId);
   }
 
@@ -158,33 +221,10 @@ export class ClaudeStatusWatcher {
     const previous = this._sessionCache.get(sessionId);
     if (previous && Date.now() < previous.expiry) return previous;
 
-    let filePath = previous?.filePath ?? null;
-    let size: number | null = null;
-    if (filePath) {
-      try {
-        size = fs.statSync(filePath).size;
-      } catch (err) {
-        this._logReadError(filePath, err);
-        filePath = null;
-      }
-    }
-    if (!filePath) {
-      try {
-        const projectsDir = path.join(os.homedir(), '.claude', 'projects');
-        for (const dir of fs.readdirSync(projectsDir)) {
-          const candidate = path.join(projectsDir, dir, `${sessionId}.jsonl`);
-          try {
-            size = fs.statSync(candidate).size;
-            filePath = candidate;
-            break;
-          } catch (err) {
-            this._logReadError(candidate, err);
-          }
-        }
-      } catch (err) {
-        this._logReadError('projects directory', err);
-      }
-    }
+    const known = previous?.filePath ? this._statLog(previous.filePath) : null;
+    const log = known ?? this._findSessionLog(sessionId);
+    const filePath = log?.filePath ?? null;
+    let size = log?.size ?? null;
 
     let extracted: ExtractedEnrichment | null = null;
     if (filePath && size !== null && (filePath !== previous?.filePath || size !== previous.size)) {
@@ -201,6 +241,32 @@ export class ClaudeStatusWatcher {
     };
     this._sessionCache.set(sessionId, result);
     return result;
+  }
+
+  private _statLog(filePath: string): SessionLog | null {
+    try {
+      return { filePath, size: fs.statSync(filePath).size };
+    } catch (err) {
+      this._logReadError(filePath, err);
+      return null;
+    }
+  }
+
+  /** `~/.claude/projects/` の各フォルダから、このセッションの会話ログを探す。 */
+  private _findSessionLog(sessionId: string): SessionLog | null {
+    const projectsDir = path.join(os.homedir(), '.claude', 'projects');
+    let dirs: string[];
+    try {
+      dirs = fs.readdirSync(projectsDir);
+    } catch (err) {
+      this._logReadError('projects directory', err);
+      return null;
+    }
+    for (const dir of dirs) {
+      const log = this._statLog(path.join(projectsDir, dir, `${sessionId}.jsonl`));
+      if (log !== null) return log;
+    }
+    return null;
   }
 
   private _computeTodayStats(): TodayStats {
@@ -240,38 +306,9 @@ export class ClaudeStatusWatcher {
       let tokens: number | null = null;
       for (const requested of TAIL_SIZES) {
         const readSize = Math.min(size, requested);
-        const start = size - readSize;
-        const buffer = Buffer.alloc(readSize);
-        const bytesRead = fs.readSync(fd, buffer, 0, readSize, start);
-        const lines = buffer.subarray(0, bytesRead).toString('utf8').split('\n');
-        // 読み取り境界で切れた JSON 行は判定に使えない。
-        if (start > 0) lines.shift();
-        let foundTitle: string | null = null;
-        let foundTokens: number | null = null;
-        for (const line of lines) {
-          if (!line.includes('"ai-title"') && !line.includes('"usage"') && !line.includes('"compact_boundary"')) continue;
-          try {
-            const obj = JSON.parse(line) as {
-              type?: string;
-              subtype?: string;
-              aiTitle?: string;
-              compactMetadata?: { postTokens?: number };
-              message?: { model?: string; usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
-            };
-            if (obj.type === 'ai-title' && typeof obj.aiTitle === 'string' && obj.aiTitle) foundTitle = obj.aiTitle;
-            if (obj.type === 'system' && obj.subtype === 'compact_boundary' && typeof obj.compactMetadata?.postTokens === 'number') {
-              foundTokens = obj.compactMetadata.postTokens;
-            }
-            if (obj.type === 'assistant' && obj.message?.model !== '<synthetic>' && obj.message?.usage) {
-              const u = obj.message.usage;
-              foundTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-            }
-          } catch {
-            // 不完全な JSON 行は読み飛ばす。
-          }
-        }
-        title = title ?? foundTitle;
-        tokens = tokens ?? foundTokens;
+        const found = extractFromLines(readTailLines(fd, size, readSize));
+        title = title ?? found.title;
+        tokens = tokens ?? found.tokens;
         if (((title !== null || !needTitle) && tokens !== null) || readSize === size) break;
       }
       return { title, tokens };

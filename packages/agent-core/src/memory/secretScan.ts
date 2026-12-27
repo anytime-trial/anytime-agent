@@ -37,13 +37,13 @@ const PATTERNS: readonly SecretPattern[] = [
   { label: 'API キー（sk-）', re: /\bsk-[A-Za-z0-9_-]{16,}/g, accept: (m) => HAS_DIGIT.test(m[0]) },
   { label: 'AWS アクセスキー', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { label: 'Google API キー', re: /\bAIza[0-9A-Za-z_-]{35}/g },
-  { label: 'GitHub トークン', re: /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}/g },
+  { label: 'GitHub トークン', re: /\b(?:gh[pousr]_|github_pat_)\w{20,}/g },
   { label: 'Slack トークン', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { label: 'JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g },
   { label: '秘密鍵', re: /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----\s*[A-Za-z0-9+/=]{16,}[A-Za-z0-9+/=\s]*/g },
   {
     label: 'Bearer トークン',
-    re: /\bbearer[ \t]+([A-Za-z0-9._~+/-]{20,})/gi,
+    re: /\bbearer[ \t]+([a-z0-9._~+/-]{20,})/gi,
     accept: (m) => HAS_DIGIT.test(m[1]),
   },
   {

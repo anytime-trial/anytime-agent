@@ -31,30 +31,30 @@ function commitTrackerScriptContent(): string {
 set -eu
 
 read -r -d '' STDIN_DATA || true
-SESSION_ID=$(echo "\$STDIN_DATA" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{process.stdout.write(JSON.parse(d).session_id||'')}catch{}})")
-CWD=$(echo "\$STDIN_DATA" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{process.stdout.write(JSON.parse(d).cwd||process.cwd())}catch{}})")
-[ -z "\$SESSION_ID" ] && exit 0
+SESSION_ID=$(echo "$STDIN_DATA" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{process.stdout.write(JSON.parse(d).session_id||'')}catch{}})")
+CWD=$(echo "$STDIN_DATA" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{process.stdout.write(JSON.parse(d).cwd||process.cwd())}catch{}})")
+[ -z "$SESSION_ID" ] && exit 0
 
 # ワーカー接続情報を cwd 相対 walk-up で解決（未起動/非 Trail なら exit 0）
 . ~/.claude/scripts/lib/agent-home.sh
 AGENT_HOME="\${AGENT_HOME:-}"
-if [ -z "\$AGENT_HOME" ]; then AGENT_HOME="$(resolve_agent_home "\$CWD" || true)"; fi
-[ -z "\$AGENT_HOME" ] && exit 0
+if [ -z "$AGENT_HOME" ]; then AGENT_HOME="$(resolve_agent_home "$CWD" || true)"; fi
+[ -z "$AGENT_HOME" ] && exit 0
 WORKER_JSON="\${AGENT_HOME}/agent-worker.json"
-[ -f "\$WORKER_JSON" ] || exit 0
+[ -f "$WORKER_JSON" ] || exit 0
 # 接続先は記録の url でなく loopback と記録ポートから作る（トークンを他のホストへ送らない）
 # パスは argv で渡す。スクリプトの文字列へ埋めると、単一引用符を含むパスが JavaScript として解釈される
-URL=$(node -e "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).port;if(Number.isInteger(p)&&p>=1&&p<=65535)process.stdout.write('http://127.0.0.1:'+p)}catch{}" "\$WORKER_JSON")
-[ -z "\$URL" ] && exit 0
-TOKEN=$(node -e "try{process.stdout.write(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).token||'')}catch{}" "\$WORKER_JSON")
+URL=$(node -e "try{const p=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).port;if(Number.isInteger(p)&&p>=1&&p<=65535)process.stdout.write('http://127.0.0.1:'+p)}catch{}" "$WORKER_JSON")
+[ -z "$URL" ] && exit 0
+TOKEN=$(node -e "try{process.stdout.write(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).token||'')}catch{}" "$WORKER_JSON")
 
-CURRENT=$(cd "\$CWD" && git rev-parse HEAD 2>/dev/null || true)
-[ -z "\$CURRENT" ] && exit 0
+CURRENT=$(cd "$CWD" && git rev-parse HEAD 2>/dev/null || true)
+[ -z "$CURRENT" ] && exit 0
 
-case "\$SESSION_ID" in *[!A-Za-z0-9_-]*) exit 0 ;; esac
-COMMON_DIR=$(cd "\$CWD" && cd "$(git rev-parse --git-common-dir)" && pwd -P || true)
-GIT_DIR_ABS=$(cd "\$CWD" && cd "$(git rev-parse --git-dir)" && pwd -P || true)
-if [ -z "\$COMMON_DIR" ] || [ -z "\$GIT_DIR_ABS" ]; then exit 0; fi
+case "$SESSION_ID" in *[!A-Za-z0-9_-]*) exit 0 ;; esac
+COMMON_DIR=$(cd "$CWD" && cd "$(git rev-parse --git-common-dir)" && pwd -P || true)
+GIT_DIR_ABS=$(cd "$CWD" && cd "$(git rev-parse --git-dir)" && pwd -P || true)
+if [ -z "$COMMON_DIR" ] || [ -z "$GIT_DIR_ABS" ]; then exit 0; fi
 export GIT_DIR_ABS
 STATE_DIR="\${COMMON_DIR}/anytime/commit-heads"
 STATE="\${STATE_DIR}/\${SESSION_ID}"
@@ -63,23 +63,23 @@ NOW=$(date +%s)
 # 状態ファイル: 1 行目は前回の実行時刻、以降は「HEAD のハッシュ git ディレクトリ」
 SINCE=""
 LAST=""
-if [ -f "\$STATE" ]; then
-  SINCE=$(head -n 1 "\$STATE")
-  LAST=$(awk 'NR > 1 { hash = \$1; sub(/^[^ ]+ /, ""); if (\$0 == ENVIRON["GIT_DIR_ABS"]) { print hash; exit } }' "\$STATE")
+if [ -f "$STATE" ]; then
+  SINCE=$(head -n 1 "$STATE")
+  LAST=$(awk 'NR > 1 { hash = $1; sub(/^[^ ]+ /, ""); if ($0 == ENVIRON["GIT_DIR_ABS"]) { print hash; exit } }' "$STATE")
 fi
 
 COUNT=0
 HASH=""
 COMMITTED_AT=""
-if [ -n "\$SINCE" ] && [ "\$LAST" != "\$CURRENT" ]; then
+if [ -n "$SINCE" ] && [ "$LAST" != "$CURRENT" ]; then
   # 新しい順に並ぶ。前回の HEAD まで、初めて入る worktree では前回の実行時刻までを数える。
   # 前回の HEAD が reflog に無ければ、どこから数えるか決められないため 0 件とする。
   # pull のマージコミットは数えない
-  MADE=$(cd "\$CWD" && git log -g --date=unix --format='%H %gd %gs' HEAD 2>/dev/null | awk -v last="\$LAST" -v since="\$SINCE" '
-    last != "" && \$1 == last { found = 1; exit }
+  MADE=$(cd "$CWD" && git log -g --date=unix --format='%H %gd %gs' HEAD 2>/dev/null | awk -v last="$LAST" -v since="$SINCE" '
+    last != "" && $1 == last { found = 1; exit }
     {
-      hash = \$1
-      at = \$2
+      hash = $1
+      at = $2
       gsub(/[^0-9]/, "", at)
       if (last == "" && at + 0 < since + 0) exit
       sub(/^[^ ]+ [^ ]+ /, "")
@@ -90,30 +90,30 @@ if [ -n "\$SINCE" ] && [ "\$LAST" != "\$CURRENT" ]; then
     END { if ((found || last == "") && count > 0) print count, newest; else print 0 }
   ' || echo 0)
   COUNT="\${MADE%% *}"
-  if [ "\$COUNT" != "0" ]; then HASH="\${MADE#* }"; fi
+  if [ "$COUNT" != "0" ]; then HASH="\${MADE#* }"; fi
 fi
-if [ -n "\$HASH" ]; then
-  COMMITTED_AT=$(cd "\$CWD" && git log -1 --format=%cI "\$HASH" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{process.stdout.write(new Date(d.trim()).toISOString())}catch{}})" || true)
+if [ -n "$HASH" ]; then
+  COMMITTED_AT=$(cd "$CWD" && git log -1 --format=%cI "$HASH" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{process.stdout.write(new Date(d.trim()).toISOString())}catch{}})" || true)
 fi
 
 # POST /commit（COUNT=0 でも last_head を更新）
-PAYLOAD=$(node -e "const c=Number(process.argv[1])||0;const o={sessionId:process.argv[2],lastHead:process.argv[3],count:c};if(c>0){o.commitHash=process.argv[4];o.committedAt=process.argv[5]}process.stdout.write(JSON.stringify(o))" "\$COUNT" "\$SESSION_ID" "\$CURRENT" "\$HASH" "\$COMMITTED_AT")
+PAYLOAD=$(node -e "const c=Number(process.argv[1])||0;const o={sessionId:process.argv[2],lastHead:process.argv[3],count:c};if(c>0){o.commitHash=process.argv[4];o.committedAt=process.argv[5]}process.stdout.write(JSON.stringify(o))" "$COUNT" "$SESSION_ID" "$CURRENT" "$HASH" "$COMMITTED_AT")
 curl -sf -m 2 -X POST "\${URL}/api/agent-status/commit" \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer \${TOKEN}" \\
-  -d "\$PAYLOAD" > /dev/null 2>&1 || exit 0
+  -d "$PAYLOAD" > /dev/null 2>&1 || exit 0
 
 # 届いた分だけ進める。届かなければ、次の実行でもう一度数える
-mkdir -p "\$STATE_DIR" 2>/dev/null || exit 0
-find "\$STATE_DIR" -type f -mtime +14 -delete 2>/dev/null || true
+mkdir -p "$STATE_DIR" 2>/dev/null || exit 0
+find "$STATE_DIR" -type f -mtime +14 -delete 2>/dev/null || true
 TMP="\${STATE}.$$"
 {
-  echo "\$NOW"
-  echo "\$CURRENT \$GIT_DIR_ABS"
-  if [ -f "\$STATE" ]; then
-    awk 'NR > 1 { line = \$0; sub(/^[^ ]+ /, ""); if (\$0 != ENVIRON["GIT_DIR_ABS"]) print line }' "\$STATE"
+  echo "$NOW"
+  echo "$CURRENT $GIT_DIR_ABS"
+  if [ -f "$STATE" ]; then
+    awk 'NR > 1 { line = $0; sub(/^[^ ]+ /, ""); if ($0 != ENVIRON["GIT_DIR_ABS"]) print line }' "$STATE"
   fi
-} > "\$TMP" 2>/dev/null && mv -f "\$TMP" "\$STATE" 2>/dev/null || rm -f "\$TMP"
+} > "$TMP" 2>/dev/null && mv -f "$TMP" "$STATE" 2>/dev/null || rm -f "$TMP"
 exit 0
 `;
 }
@@ -136,20 +136,20 @@ cat > /dev/null
 FILE="\${HANDOFF_PATH:-}"
 FILE="\${FILE//\\\\//}"
 # GC と rename を引き継ぎフォルダの中に限る
-case "\$FILE" in
+case "$FILE" in
   */../*) exit 0 ;;
   */.anytime/agent/handoff/*.md) ;;
   *) exit 0 ;;
 esac
-[ -f "\$FILE" ] || exit 0
+[ -f "$FILE" ] || exit 0
 
-find "$(dirname "\$FILE")" -maxdepth 1 -name "*.md*" -mtime +14 -delete 2>/dev/null || true
+find "$(dirname "$FILE")" -maxdepth 1 -name "*.md*" -mtime +14 -delete 2>/dev/null || true
 
 # アトミックに消費してから注入（rename 成功者のみ注入＝二重注入防止）
 CONSUMED="\${FILE}.consumed"
-mv "\$FILE" "\$CONSUMED" 2>/dev/null || exit 0
+mv "$FILE" "$CONSUMED" 2>/dev/null || exit 0
 
-node -e "const fs=require('fs');let c='';try{c=fs.readFileSync(process.argv[1],'utf8')}catch{process.exit(0)}process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:c}}))" "\$CONSUMED"
+node -e "const fs=require('fs');let c='';try{c=fs.readFileSync(process.argv[1],'utf8')}catch{process.exit(0)}process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:c}}))" "$CONSUMED"
 exit 0
 `;
 }
@@ -160,15 +160,15 @@ const AGENT_HOME_LIB = `# agent-home.sh — resolve nearest .anytime/agent by wa
 # sourced by commit-tracker.sh
 # resolve_agent_home <start_dir> : prints "<dir>/.anytime/agent" to stdout, or returns non-zero.
 resolve_agent_home() {
-  local dir="\$1"
-  [ -z "\$dir" ] && dir="\$PWD"
+  local dir="$1"
+  [ -z "$dir" ] && dir="$PWD"
   local stop="\${HOME:-/}"
-  while [ -n "\$dir" ] && [ "\$dir" != "/" ]; do
-    if [ -f "\$dir/.anytime/agent/agent-worker.json" ]; then
-      printf '%s' "\$dir/.anytime/agent"; return 0
+  while [ -n "$dir" ] && [ "$dir" != "/" ]; do
+    if [ -f "$dir/.anytime/agent/agent-worker.json" ]; then
+      printf '%s' "$dir/.anytime/agent"; return 0
     fi
-    [ "\$dir" = "\$stop" ] && break
-    dir="$(dirname "\$dir")"
+    [ "$dir" = "$stop" ] && break
+    dir="$(dirname "$dir")"
   done
   return 1
 }
@@ -194,6 +194,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 
 // プランの置き場所は環境ごとに違うため、絶対パスでなくフォルダ名で見分ける。
@@ -671,11 +672,266 @@ function loopCheck(input, cwd) {
   return 2;
 }
 
-// claude CLI プロセスと親シェル（ターミナル）の PID を /proc の祖先から解決する。
-// airspace.cjs の findClaudePid と同じ判定（comm が 'claude' で始まる。WSL 相互運用では claude.exe になり得る）。
-// 非 Linux（/proc なし）・プロセス消滅時は null（PID なしで続行。ゲートと同じ fail-open）。
-function resolvePids() {
-  if (!HAS_PROCFS) return null; // Windows・macOS。読みに行くと毎回 ENOENT の警告になる
+const PID_CACHE_DIR = path.join(os.tmpdir(), 'anytime-agent-pids');
+const PID_FAILURE_TTL_MS = 10 * 60 * 1000;
+const PROCESS_LIST_TIMEOUT_MS = 3000;
+const MAX_PROCESS_ANCESTORS = 16;
+const WINDOWS_SHELLS = new Set([
+  'cmd.exe', 'powershell.exe', 'pwsh.exe', 'bash.exe', 'sh.exe', 'zsh.exe', 'fish.exe', 'nu.exe',
+]);
+
+function parsePsTable(text) {
+  const rows = [];
+  for (const line of text.split('\\n')) {
+    const match = /^(\\d+)\\s+(\\d+)\\s+(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) continue;
+    const comm = match[3];
+    rows.push({ pid, ppid, name: comm.slice(comm.lastIndexOf('/') + 1), commandLine: '' });
+  }
+  return rows;
+}
+
+function parsePsArgs(text) {
+  const argsByPid = new Map();
+  for (const line of text.split('\\n')) {
+    const match = /^(\\d+)\\s+(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const pid = Number(match[1]);
+    if (isPositivePid(pid)) argsByPid.set(pid, match[2]);
+  }
+  return argsByPid;
+}
+
+function parseWinProcessJson(text) {
+  // 読めない出力は例外のまま呼び出し側へ渡す。ここで握ると、失敗の理由を debug で出せない。
+  const parsed = JSON.parse(text.replace(/^\\uFEFF/, ''));
+  const rows = [];
+  for (const entry of Array.isArray(parsed) ? parsed : [parsed]) {
+    // 形の違う行は 1 件だけ捨てる。全体を捨てると、無関係なプロセス 1 件で解決が止まる。
+    if (!entry || typeof entry !== 'object') continue;
+    const { ProcessId, ParentProcessId, Name, CommandLine } = entry;
+    if (!Number.isSafeInteger(ProcessId) || ProcessId < 0 ||
+        !Number.isSafeInteger(ParentProcessId) || ParentProcessId < 0 || typeof Name !== 'string') {
+      continue;
+    }
+    rows.push({
+      pid: ProcessId,
+      ppid: ParentProcessId,
+      name: Name,
+      commandLine: typeof CommandLine === 'string' ? CommandLine : '',
+    });
+  }
+  return rows;
+}
+
+function processAncestors(rows, startPid) {
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const visited = new Set([startPid]);
+  const ancestors = [];
+  let pid = byPid.get(startPid)?.ppid;
+  // Windows では親 PID が再利用され、循環することがある。
+  for (let depth = 0; depth < MAX_PROCESS_ANCESTORS; depth += 1) {
+    if (visited.has(pid)) break;
+    const parent = byPid.get(pid);
+    if (!parent) break;
+    ancestors.push(parent);
+    visited.add(pid);
+    pid = parent.ppid;
+  }
+  return ancestors;
+}
+
+function windowsTerminalPid(ancestors) {
+  let terminalPid;
+  for (const parent of ancestors) {
+    const name = parent.name.toLowerCase();
+    if (WINDOWS_SHELLS.has(name)) {
+      terminalPid = parent.pid;
+    } else if (name !== 'node.exe') {
+      break;
+    }
+  }
+  return terminalPid;
+}
+
+function isClaudeNode(row, platform) {
+  const nodeName = platform === 'win32' ? 'node.exe' : 'node';
+  return row.name.toLowerCase() === nodeName &&
+    /@anthropic-ai[\\\\/]claude-code|claude-code[\\\\/]cli\\.js/i.test(row.commandLine);
+}
+
+function isMacClaudeCommand(row) {
+  const executable = row.commandLine.trimStart().split(/\\s+/, 1)[0];
+  // ネイティブ版は実行ファイル名が版番号になり得るため、名前だけでは絞れない（実機未確認）。
+  return path.posix.basename(executable).toLowerCase().startsWith('claude') ||
+    row.commandLine.includes('/claude/versions/');
+}
+
+function findSessionPids(rows, startPid, platform) {
+  const ancestors = processAncestors(rows, startPid);
+  let claudeIndex = ancestors.findIndex((row) => row.name.toLowerCase().startsWith('claude'));
+  if (claudeIndex === -1 && (platform === 'win32' || platform === 'darwin')) {
+    claudeIndex = ancestors.findIndex((row) => isClaudeNode(row, platform));
+  }
+  if (claudeIndex === -1 && platform === 'darwin') {
+    claudeIndex = ancestors.findIndex(isMacClaudeCommand);
+  }
+  if (claudeIndex === -1) return null;
+  const { pid, ppid } = ancestors[claudeIndex];
+  const terminalPid = platform === 'win32'
+    ? windowsTerminalPid(ancestors.slice(claudeIndex + 1))
+    : Number.isFinite(ppid) && ppid > 1 ? ppid : undefined;
+  return { pid, terminalPid };
+}
+
+function isPositivePid(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+// 保存値を読む。使えるなら { pids }（pids が null なら、失敗を保存済み）、使えなければ null。
+function readPidCache({ cacheFile, now, bootTime, isAlive, debug }) {
+  let cached;
+  try {
+    // OS の起動より前の保存値は捨てる。再起動で PID は振り直され、生存確認だけでは別のプロセスを指し得る。
+    if (fs.statSync(cacheFile).mtimeMs < bootTime) return null;
+    cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  } catch (err) {
+    // 保存前（ENOENT）は正常系なので、debug でも出さない。
+    if (debug && err?.code !== 'ENOENT') warn('PID cache read failed: ' + (err?.message ?? String(err)));
+    return null;
+  }
+  // 一時フォルダのファイルは他のプロセスも書ける。正の整数だけを通す（値は hover の Markdown に出る）。
+  if (isPositivePid(cached?.pid) && isAlive(cached.pid)) {
+    return { pids: { pid: cached.pid, terminalPid: isPositivePid(cached.terminalPid) ? cached.terminalPid : undefined } };
+  }
+  const sinceFailure = now - cached?.failedAt;
+  return sinceFailure >= 0 && sinceFailure < PID_FAILURE_TTL_MS ? { pids: null } : null;
+}
+
+// SHORTCUT: 終わったセッションのキャッシュを消さない. ceiling: 1 セッションにつき数十バイトのファイル 1 つ. upgrade: 一時フォルダの肥大が報告されたら、書き込み時に古いファイルを消す.
+function writePidCache(cacheFile, value, debug) {
+  // 同時に走るフックが途中まで書いた JSON を読まないよう、別名で書いてから置き換える。
+  const temporaryPath = cacheFile + '.' + randomUUID() + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(temporaryPath, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temporaryPath, cacheFile);
+  } catch (err) {
+    if (debug) warn('PID cache write failed: ' + (err?.message ?? String(err)));
+    try {
+      fs.rmSync(temporaryPath, { force: true });
+    } catch (cleanupErr) {
+      if (debug) warn('PID cache cleanup failed: ' + (cleanupErr?.message ?? String(cleanupErr)));
+    }
+  }
+}
+
+function dropPidCache({ sessionId, cacheDir, debug }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return;
+  try {
+    fs.unlinkSync(path.join(cacheDir, sessionId + '.json'));
+  } catch (err) {
+    // 保存前（ENOENT）は正常系なので、debug でも出さない。
+    if (debug && err?.code !== 'ENOENT') warn('PID cache removal failed: ' + (err?.message ?? String(err)));
+  }
+}
+
+function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug, cacheOnly }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
+  const cacheFile = path.join(cacheDir, sessionId + '.json');
+  const hit = readPidCache({ cacheFile, now, bootTime, isAlive, debug });
+  if (hit !== null) return hit.pids;
+  if (cacheOnly) return null;
+  return listAndCachePids({ cacheFile, platform, startPid, now, listProcesses, debug });
+}
+
+function listAndCachePids({ cacheFile, platform, startPid, now, listProcesses, debug }) {
+  let result = null;
+  try {
+    const rows = listProcesses(platform);
+    result = findSessionPids(rows, startPid, platform);
+    if (result === null && debug) warn('claude process not found among ' + rows.length + ' processes');
+  } catch (err) {
+    if (debug) warn('Process listing failed: ' + (err?.message ?? String(err)));
+  }
+  writePidCache(cacheFile, result ?? { failedAt: now }, debug);
+  return result;
+}
+
+// 保存値が使えないときだけ一覧を取る。取ったら { pids }（失敗は pids が null）、取らなければ null。
+function refreshPidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
+  const cacheFile = path.join(cacheDir, sessionId + '.json');
+  if (readPidCache({ cacheFile, now, bootTime, isAlive, debug }) !== null) return null;
+  return { pids: listAndCachePids({ cacheFile, platform, startPid, now, listProcesses, debug }) };
+}
+
+function listProcesses(platform, exec = execFileSync) {
+  const options = {
+    timeout: PROCESS_LIST_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  };
+  if (platform === 'win32') {
+    // cwd に置かれた同名の実行ファイルを拾わないよう、絶対パスで起動する。
+    const executable = path.join(process.env.SystemRoot || process.env.windir || 'C:\\\\Windows',
+      'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    if (!path.isAbsolute(executable)) throw new Error('PowerShell path must be absolute');
+    const args = [
+      '-NoProfile', '-NonInteractive', '-NoLogo', '-Command',
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress',
+    ];
+    return parseWinProcessJson(exec(executable, args, options).toString('utf8'));
+  }
+  if (platform === 'darwin') {
+    // comm と args はどちらも空白を含み得るため、同じ出力から列を切り分けられない。
+    // -ww が無いと、端末につながらない ps は行を 79 桁で切り、長いパスの cli.js を落とす。
+    const startedAt = performance.now();
+    const rows = parsePsTable(exec('/bin/ps', ['-axww', '-o', 'pid=,ppid=,comm='], options).toString('utf8'));
+    const remaining = Math.floor(PROCESS_LIST_TIMEOUT_MS - (performance.now() - startedAt));
+    if (remaining <= 0) throw new Error('Process listing timed out');
+    const argsByPid = parsePsArgs(exec('/bin/ps', ['-axww', '-o', 'pid=,args='], { ...options, timeout: remaining }).toString('utf8'));
+    return rows.map((row) => ({ ...row, commandLine: argsByPid.get(row.pid) ?? '' }));
+  }
+  return [];
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+function usesPidCache() {
+  return !HAS_PROCFS && (process.platform === 'win32' || process.platform === 'darwin');
+}
+
+function pidCacheOptions(sessionId) {
+  return {
+    sessionId,
+    platform: process.platform,
+    cacheDir: PID_CACHE_DIR,
+    startPid: process.pid,
+    now: Date.now(),
+    bootTime: Date.now() - os.uptime() * 1000,
+    listProcesses,
+    isAlive,
+    debug: process.env.ANYTIME_AGENT_DEBUG === '1',
+  };
+}
+
+function resolvePids(sessionId, { cacheOnly }) {
+  if (!HAS_PROCFS) {
+    if (usesPidCache()) return resolvePidsCached({ ...pidCacheOptions(sessionId), cacheOnly });
+    return null;
+  }
   let current = process.pid;
   for (let depth = 0; depth < 8; depth += 1) {
     let comm = '';
@@ -706,7 +962,7 @@ function buildBody(mode, input, cwd, root, branch) {
   if (mode === 'edit-start' || mode === 'edit-end') {
     const fp = input.tool_input && input.tool_input.file_path;
     if (!fp) return null;
-    const pids = resolvePids();
+    const pids = resolvePids(sid, { cacheOnly: true });
     return {
       sessionId: sid,
       editing: mode === 'edit-start',
@@ -719,7 +975,7 @@ function buildBody(mode, input, cwd, root, branch) {
     };
   }
   if (mode === 'bash-start' || mode === 'bash-end') {
-    const pids = resolvePids();
+    const pids = resolvePids(sid, { cacheOnly: true });
     return {
       sessionId: sid,
       editing: mode === 'bash-start',
@@ -759,6 +1015,30 @@ function buildBody(mode, input, cwd, root, branch) {
     return { sessionId: sid, plannedEdits: planned };
   }
   return null;
+}
+
+async function postStatus(wk, body) {
+  try {
+    // タイムアウト必須。TCP 接続を受けるが応答しないワーカーに対し、素の fetch は
+    // 15 秒経っても resolve しないことを実測済み（フックがそのまま待たされる）。
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WORKER_TIMEOUT_MS);
+    try {
+      await fetch(\`\${wk.url}/api/agent-status/edit\`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: \`Bearer \${wk.token}\`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    warn(\`worker post failed: \${err.message}\`);
+  }
 }
 
 async function main() {
@@ -863,7 +1143,16 @@ async function main() {
   }
 
   // SessionStart はワーカーへ送る状態を持たない。
-  if (mode === 'session-start') process.exit(0);
+  if (mode === 'session-start') {
+    if (usesPidCache()) {
+      dropPidCache({
+        sessionId: input?.session_id,
+        cacheDir: PID_CACHE_DIR,
+        debug: process.env.ANYTIME_AGENT_DEBUG === '1',
+      });
+    }
+    process.exit(0);
+  }
 
   // 2) agent-status ワーカーへの POST（Agent マッピング UI 用）
   const wk = resolveWorker(cwd);
@@ -878,26 +1167,18 @@ async function main() {
   const body = buildBody(mode, input, cwd, wk.root, branch);
   if (!body) process.exit(0);
 
-  try {
-    // タイムアウト必須。TCP 接続を受けるが応答しないワーカーに対し、素の fetch は
-    // 15 秒経っても resolve しないことを実測済み（フックがそのまま待たされる）。
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), WORKER_TIMEOUT_MS);
-    try {
-      await fetch(\`\${wk.url}/api/agent-status/edit\`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: \`Bearer \${wk.token}\`,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
+  await postStatus(wk, body);
+  // 一覧取得で状態送信を待たせない。フックが上限で打ち切られても、失うのは PID の保存と送信だけ。
+  if ((mode === 'edit-end' || mode === 'bash-end') && usesPidCache()) {
+    const refreshed = refreshPidsCached(pidCacheOptions(body.sessionId));
+    // ワーカーは省略された PID を保持する。解決に失敗したときも null を送らないと、再開前のプロセスの PID が hover に残る。
+    if (refreshed !== null) {
+      await postStatus(wk, {
+        sessionId: body.sessionId,
+        pid: refreshed.pids?.pid ?? null,
+        terminalPid: refreshed.pids?.terminalPid ?? null,
       });
-    } finally {
-      clearTimeout(timer);
     }
-  } catch (err) {
-    warn(\`worker post failed: \${err.message}\`);
   }
 }
 
@@ -1058,14 +1339,16 @@ export function setupClaudeHooks(workspaceRoot?: string): boolean {
     matcher: 'Edit|Write',
     hooks: [{ type: 'command', command: reportCommand('edit-start'), timeout: REPORT_TIMEOUT_SEC }],
   });
-  settings.hooks.PostToolUse.push({
-    matcher: 'Edit|Write',
-    hooks: [{ type: 'command', command: reportCommand('edit-end'), timeout: REPORT_TIMEOUT_SEC }],
-  });
-  settings.hooks.PostToolUse.push({
-    matcher: 'Write',
-    hooks: [{ type: 'command', command: reportCommand('planned'), timeout: REPORT_TIMEOUT_SEC }],
-  });
+  settings.hooks.PostToolUse.push(
+    {
+      matcher: 'Edit|Write',
+      hooks: [{ type: 'command', command: reportCommand('edit-end'), timeout: REPORT_TIMEOUT_SEC }],
+    },
+    {
+      matcher: 'Write',
+      hooks: [{ type: 'command', command: reportCommand('planned'), timeout: REPORT_TIMEOUT_SEC }],
+    },
+  );
 
   // Bash フック: cwd を workspacePath として記録し、テスト実行中も worktree を特定可能にする
   settings.hooks.PreToolUse.push({

@@ -919,19 +919,15 @@ function copyTargets(args: readonly string[], base: string): string[] {
   // `-t <dir>` / `--target-directory=<dir>` は宛先が先に来る（末尾は入力元）。
   const flagIndex = args.findIndex((arg) => arg === '-t' || arg === '--target-directory');
   const inlineTarget = args.find((arg) => arg.startsWith('--target-directory='));
-  const explicitDir =
-    inlineTarget !== undefined
-      ? inlineTarget.slice('--target-directory='.length)
-      : flagIndex === -1
-        ? null
-        : (args[flagIndex + 1] ?? null);
+  const flagTarget = flagIndex === -1 ? null : (args[flagIndex + 1] ?? null);
+  const explicitDir = inlineTarget?.slice('--target-directory='.length) ?? flagTarget;
 
   if (explicitDir !== null) {
     return nonFlagArgs.map((source) => `${explicitDir}/${basename(source)}`);
   }
 
-  if (nonFlagArgs.length < 2) return [];
-  const destination = nonFlagArgs[nonFlagArgs.length - 1];
+  const destination = nonFlagArgs.at(-1);
+  if (destination === undefined || nonFlagArgs.length < 2) return [];
   const sources = nonFlagArgs.slice(0, -1);
   // `-T` / `--no-target-directory` は宛先を通常ファイルとして扱う指定。実在ディレクトリでも展開しない。
   if (args.some((arg) => arg === '-T' || arg === '--no-target-directory')) return [destination];

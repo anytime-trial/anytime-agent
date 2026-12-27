@@ -26,6 +26,8 @@ const EXCLUDED_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'coverage
 // タイトルの文字列リテラル本体。`\\.` と `[^\\\n]` を排他にして、閉じ引用符の無い行でバックトラックが
 // 指数的に増えないようにする（ReDoS。走査対象は配布先の信頼できないテストコード）
 const TITLE_BODY = String.raw`(?:\\.|(?!\QUOTE)[^\\\n])*`;
+/** TITLE_BODY の中で、開き引用符への後方参照に置き換える位置。 */
+const QUOTE_SLOT = String.raw`\QUOTE`;
 // タイトルの直後は引数の区切り。`'a' + name` のような連結はタイトルを確定できないため一致させない
 const AFTER_TITLE = String.raw`(?=\s*[,)])`;
 const MODIFIERS = String.raw`((?:\.(?:describe|skip|only|todo|fixme|fail|concurrent|serial|parallel|failing))*)`;
@@ -35,7 +37,7 @@ const CALL_PATTERN = new RegExp(
   String.raw`^(\s*)(describe|it|test)` +
     MODIFIERS +
     String.raw`(?:\.each\s*\(.*?\)\s*)?\s*\(\s*(['"\`])(` +
-    TITLE_BODY.replace('\\QUOTE', '\\4') +
+    TITLE_BODY.replace(QUOTE_SLOT, String.raw`\4`) +
     String.raw`)\4` +
     AFTER_TITLE,
 );
@@ -43,7 +45,7 @@ const CALL_PATTERN = new RegExp(
 const EACH_START_PATTERN = new RegExp(String.raw`^(\s*)(describe|it|test)` + MODIFIERS + String.raw`\.each\s*[(\`]`);
 // .each のテーブルを閉じた直後の `(` とタイトル（`])('t'` / `] as const)(\n 't'` / `\`('t'`）。改行をまたいで探す
 const EACH_TITLE_PATTERN = new RegExp(
-  String.raw`(?:(?:\]\s*(?:as\s+const\s*)?)?\)|\`)\s*\(\s*(['"\`])(` + TITLE_BODY.replace('\\QUOTE', '\\1') + String.raw`)\1` + AFTER_TITLE,
+  String.raw`(?:(?:\]\s*(?:as\s+const\s*)?)?\)|\`)\s*\(\s*(['"\`])(` + TITLE_BODY.replace(QUOTE_SLOT, String.raw`\1`) + String.raw`)\1` + AFTER_TITLE,
   'g',
 );
 // 1 行の中の describe / it / test 呼び出しの開始（行頭か文の区切りの後）。2 つ以上ある行は unparsed に回す
@@ -61,7 +63,7 @@ const NON_TEST_CALL_PATTERN =
   /^\s*(?:describe|test)(?:\.describe)?\.(?:beforeEach|afterEach|beforeAll|afterAll|configure|use|step|setTimeout|slow|info|extend|expect)\b/;
 const EACH_CLOSE_SEARCH_LINES = 200;
 const ASSERTION_PATTERN = /\bexpect(?:\.\w+)?\s*\(|\bassert(?:\.\w+)?\s*\(|\bexpectTypeOf\s*\(/;
-const FLAG_NAMES = ['skip', 'only', 'todo', 'fixme', 'fail', 'failing'];
+const FLAG_NAMES = new Set(['skip', 'only', 'todo', 'fixme', 'fail', 'failing']);
 const TEST_ITEMS_HEADING = /^## テスト項目\s*$/m;
 
 /** パスから e2e / unit を推定する。integration の判別は呼び出し側（AI）がテスト内容から行う。 */
@@ -72,7 +74,7 @@ function inferKind(relPath) {
 function modifierFlags(modifiers) {
   return modifiers
     .split('.')
-    .filter((m) => FLAG_NAMES.includes(m));
+    .filter((m) => FLAG_NAMES.has(m));
 }
 
 function toCall(line, indent, fn, modifiers, title, quote) {
@@ -116,6 +118,22 @@ function findEachTitle(lines, start) {
   return [titleLine, m[2], m[1]];
 }
 
+/**
+ * 行 i で始まるタイトル付きの呼び出しを読む。無ければ null。
+ * endLine はタイトルのある行（0 始まり）、hasMore は同じ行に 2 つ目以降の呼び出しがあるか。
+ */
+function findCall(lines, i) {
+  const m = CALL_PATTERN.exec(lines[i]);
+  if (m) {
+    const hasMore = (lines[i].match(CALL_IN_LINE_PATTERN) ?? []).length > 1;
+    return { call: toCall(i + 1, m[1], m[2], m[3], m[5], m[4]), endLine: i, hasMore };
+  }
+  const each = EACH_START_PATTERN.exec(lines[i]);
+  const title = each ? findEachTitle(lines, i) : null;
+  if (!title) return null;
+  return { call: toCall(i + 1, each[1], each[2], each[3], title[1], title[2]), endLine: title[0], hasMore: false };
+}
+
 /** 行ごとに describe / it / test の呼び出しを拾い、拾えなかった呼び出しを unparsed に分ける。 */
 function scanCalls(lines, relPath) {
   const calls = [];
@@ -123,31 +141,22 @@ function scanCalls(lines, relPath) {
   const runtimeSkipLines = [];
   const runtimeFailLines = [];
   const pushUnparsed = (i) => unparsed.push({ file: relPath, line: i + 1, text: lines[i].trim() });
-  for (let i = 0; i < lines.length; i++) {
+  let i = 0;
+  while (i < lines.length) {
     const text = lines[i];
-    const m = CALL_PATTERN.exec(text);
-    if (m) {
-      calls.push(toCall(i + 1, m[1], m[2], m[3], m[5], m[4]));
+    const found = findCall(lines, i);
+    if (found) {
+      calls.push(found.call);
       // 先頭の呼び出しだけを拾う。同じ行の 2 つ目以降は見落としとして知らせる
-      if ((text.match(CALL_IN_LINE_PATTERN) ?? []).length > 1) pushUnparsed(i);
+      if (found.hasMore) pushUnparsed(i);
+      i = found.endLine + 1;
       continue;
     }
-    const each = EACH_START_PATTERN.exec(text);
-    const title = each ? findEachTitle(lines, i) : null;
-    if (each && title) {
-      calls.push(toCall(i + 1, each[1], each[2], each[3], title[1], title[2]));
-      i = title[0];
-      continue;
-    }
-    if (!CALLBACK_PATTERN.test(text) && RUNTIME_SKIP_PATTERN.test(text)) {
-      runtimeSkipLines.push(i + 1);
-      continue;
-    }
-    if (!CALLBACK_PATTERN.test(text) && RUNTIME_FAIL_PATTERN.test(text)) {
-      runtimeFailLines.push(i + 1);
-      continue;
-    }
-    if (CALL_START_PATTERN.test(text) && !NON_TEST_CALL_PATTERN.test(text)) pushUnparsed(i);
+    const hasCallback = CALLBACK_PATTERN.test(text);
+    if (!hasCallback && RUNTIME_SKIP_PATTERN.test(text)) runtimeSkipLines.push(i + 1);
+    else if (!hasCallback && RUNTIME_FAIL_PATTERN.test(text)) runtimeFailLines.push(i + 1);
+    else if (CALL_START_PATTERN.test(text) && !NON_TEST_CALL_PATTERN.test(text)) pushUnparsed(i);
+    i += 1;
   }
   return { calls, unparsed, runtimeSkipLines, runtimeFailLines };
 }
@@ -165,7 +174,7 @@ function scanTestFile(source, relPath) {
   const stack = [];
   const seen = new Map();
   calls.forEach((call, i) => {
-    while (stack.length > 0 && stack[stack.length - 1].indent >= call.indent) stack.pop();
+    while (stack.length > 0 && stack.at(-1).indent >= call.indent) stack.pop();
     if (call.isDescribe) {
       stack.push(call);
       return;
@@ -234,7 +243,10 @@ function extractSpecKeys(markdown) {
   const rest = markdown.slice(heading.index + heading[0].length);
   const next = /^## /m.exec(rest);
   const section = next ? rest.slice(0, next.index) : rest;
-  const keys = [...section.matchAll(/^\|[^|\n]*\|\s*`([^`\n]+::[^`\n]+)`/gm)].map((m) => m[1].replaceAll('\\|', '|'));
+  const keys = [...section.matchAll(/^\|[^|\n]*\|\s*`([^`\n]+)`/gm)]
+    .map((m) => m[1])
+    .filter((key) => /.::./.test(key))
+    .map((key) => key.replaceAll(String.raw`\|`, '|'));
   return [...new Set(keys)];
 }
 
@@ -316,7 +328,7 @@ function collect({ root, paths, since, previous }) {
   const sinceSha = since ? resolveSince(absRoot, since) : null;
   const files = [];
   for (const p of paths) walk(path.resolve(absRoot, p), files);
-  files.sort();
+  files.sort((a, b) => (a < b ? -1 : Number(a > b)));
 
   let tests = [];
   let unparsed = [];
@@ -371,7 +383,7 @@ if (require.main === module) {
     if (opts.head) result.head = opts.head;
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } catch (err) {
-    process.stderr.write(`[collect-tests] ${err && err.stack ? err.stack : String(err)}\n`);
+    process.stderr.write(`[collect-tests] ${err?.stack ?? String(err)}\n`);
     process.exit(1);
   }
 }

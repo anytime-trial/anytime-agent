@@ -9,8 +9,8 @@ function readFrontmatterTitle(filePath: string): string | undefined {
 		const end = content.indexOf('\n---', 3);
 		if (end === -1) { return undefined; }
 		const frontmatter = content.slice(3, end);
-		const match = /^title:\s*["']?(.+?)["']?\s*$/m.exec(frontmatter);
-		return match?.[1];
+		const value = /^title:(.*)$/m.exec(frontmatter)?.[1].trim();
+		return value?.replace(/^["']/, '').replace(/["']$/, '') || undefined;
 	} catch {
 		return undefined;
 	}
@@ -35,7 +35,7 @@ export class AiNoteItem extends vscode.TreeItem {
 }
 
 export class AiNoteProvider implements vscode.TreeDataProvider<AiNoteItem> {
-	private _onDidChangeTreeData = new vscode.EventEmitter<void>();
+	private readonly _onDidChangeTreeData = new vscode.EventEmitter<void>();
 	readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
 	constructor(private readonly storageDir: string) {}

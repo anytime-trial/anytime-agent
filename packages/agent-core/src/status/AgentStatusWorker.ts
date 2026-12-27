@@ -35,7 +35,7 @@ const BIND_HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 1_000_000;
 const GIT_ACTIVITY_PAGE_SIZE = 200;
 
-const GIT_OP_TYPES: readonly string[] = [
+const GIT_OP_TYPES: ReadonlySet<unknown> = new Set([
   'commit',
   'merge',
   'rebase',
@@ -48,8 +48,8 @@ const GIT_OP_TYPES: readonly string[] = [
   'cherry-pick',
   'revert',
   'other',
-];
-const GIT_ATTRIBUTIONS: readonly string[] = ['claude', 'agent', 'human'];
+]);
+const GIT_ATTRIBUTIONS: ReadonlySet<unknown> = new Set(['claude', 'agent', 'human']);
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -85,13 +85,13 @@ function isValidGitActivity(input: unknown): input is GitActivityInput {
   return (
     typeof v.workspacePath === 'string' &&
     typeof v.opType === 'string' &&
-    GIT_OP_TYPES.includes(v.opType) &&
+    GIT_OP_TYPES.has(v.opType) &&
     typeof v.destructive === 'boolean' &&
     typeof v.refName === 'string' &&
     isNullableString(v.beforeSha) &&
     isNullableString(v.afterSha) &&
     typeof v.attribution === 'string' &&
-    GIT_ATTRIBUTIONS.includes(v.attribution) &&
+    GIT_ATTRIBUTIONS.has(v.attribution) &&
     isNullableString(v.agentKind) &&
     isNullableString(v.sessionId) &&
     typeof v.occurredAt === 'string'

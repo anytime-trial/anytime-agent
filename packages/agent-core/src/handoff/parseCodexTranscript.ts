@@ -83,9 +83,9 @@ function parseCodexEventLine(line: string): TranscriptEvent | null {
     return null; // 部分読み・破損行は無視
   }
   const root = record(parsed);
-  if (!root || root.type !== 'event_msg') return null;
+  if (root?.type !== 'event_msg') return null;
   const payload = record(root.payload);
-  if (!payload || payload.type !== 'item_completed') return null;
+  if (payload?.type !== 'item_completed') return null;
   const item = record(payload.item);
   return item ? itemCompletedEvent(item) : null;
 }
