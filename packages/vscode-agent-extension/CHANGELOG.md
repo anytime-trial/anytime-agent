@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- Agent mapping: the session hover now shows the PID and the terminal PID on Windows and macOS too. Until now they were resolved only through `/proc` (Linux and WSL). On Windows the hook reads the process list once per session through PowerShell (`Get-CimInstance Win32_Process`) and takes the topmost shell above the claude process as the terminal, so an intermediate `cmd.exe` or `node.exe` does not shift it. On macOS it uses `ps`. The result is cached per session in the OS temp folder, and a failure is cached for 10 minutes; a failure never blocks the hook or prints a warning (set `ANYTIME_AGENT_DEBUG=1` to see the reason). The collision check between concurrent sessions still works only on Linux and WSL.
+- Agent mapping: the session hover now shows the PID and the terminal PID on Windows and macOS too. The process list is collected after the first tool call finishes and its PostToolUse status is sent, so collection does not delay tool execution or status reporting. The PIDs can appear on the next status update. On Windows the hook uses PowerShell (`Get-CimInstance Win32_Process`) and takes the topmost shell above the Claude process as the terminal, so an intermediate `cmd.exe` or `node.exe` does not shift it. On macOS it uses `ps` and also detects the npm installation running under Node. The result is cached per session in the OS temp folder and cleared whenever the session starts or resumes. Failures are cached for 10 minutes and warnings are shown only with `ANYTIME_AGENT_DEBUG=1`. The collision check between concurrent sessions still works only on Linux and WSL.
 
 ### Fixed
 

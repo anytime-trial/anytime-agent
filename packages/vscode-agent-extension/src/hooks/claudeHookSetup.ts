@@ -672,8 +672,9 @@ function loopCheck(input, cwd) {
   return 2;
 }
 
+const PID_CACHE_DIR = path.join(os.tmpdir(), 'anytime-agent-pids');
 const PID_FAILURE_TTL_MS = 10 * 60 * 1000;
-const PROCESS_LIST_TIMEOUT_MS = 2000;
+const PROCESS_LIST_TIMEOUT_MS = 3000;
 const MAX_PROCESS_ANCESTORS = 16;
 const WINDOWS_SHELLS = new Set([
   'cmd.exe', 'powershell.exe', 'pwsh.exe', 'bash.exe', 'sh.exe', 'zsh.exe', 'fish.exe', 'nu.exe',
@@ -691,6 +692,17 @@ function parsePsTable(text) {
     rows.push({ pid, ppid, name: comm.slice(comm.lastIndexOf('/') + 1), commandLine: '' });
   }
   return rows;
+}
+
+function parsePsArgs(text) {
+  const argsByPid = new Map();
+  for (const line of text.split('\\n')) {
+    const match = /^(\\d+)\\s+(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const pid = Number(match[1]);
+    if (isPositivePid(pid)) argsByPid.set(pid, match[2]);
+  }
+  return argsByPid;
 }
 
 function parseWinProcessJson(text) {
@@ -745,12 +757,27 @@ function windowsTerminalPid(ancestors) {
   return terminalPid;
 }
 
+function isClaudeNode(row, platform) {
+  const nodeName = platform === 'win32' ? 'node.exe' : 'node';
+  return row.name.toLowerCase() === nodeName &&
+    /@anthropic-ai[\\\\/]claude-code|claude-code[\\\\/]cli\\.js/i.test(row.commandLine);
+}
+
+function isMacClaudeCommand(row) {
+  const executable = row.commandLine.trimStart().split(/\\s+/, 1)[0];
+  // ネイティブ版は実行ファイル名が版番号になり得るため、名前だけでは絞れない（実機未確認）。
+  return path.posix.basename(executable).toLowerCase().startsWith('claude') ||
+    row.commandLine.includes('/claude/versions/');
+}
+
 function findSessionPids(rows, startPid, platform) {
   const ancestors = processAncestors(rows, startPid);
   let claudeIndex = ancestors.findIndex((row) => row.name.toLowerCase().startsWith('claude'));
-  if (claudeIndex === -1 && platform === 'win32') {
-    claudeIndex = ancestors.findIndex((row) => row.name.toLowerCase() === 'node.exe' &&
-      /@anthropic-ai[\\\\/]claude-code|claude-code[\\\\/]cli\\.js/i.test(row.commandLine));
+  if (claudeIndex === -1 && (platform === 'win32' || platform === 'darwin')) {
+    claudeIndex = ancestors.findIndex((row) => isClaudeNode(row, platform));
+  }
+  if (claudeIndex === -1 && platform === 'darwin') {
+    claudeIndex = ancestors.findIndex(isMacClaudeCommand);
   }
   if (claudeIndex === -1) return null;
   const { pid, ppid } = ancestors[claudeIndex];
@@ -802,11 +829,22 @@ function writePidCache(cacheFile, value, debug) {
   }
 }
 
-function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug }) {
+function dropPidCache({ sessionId, cacheDir, debug }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return;
+  try {
+    fs.unlinkSync(path.join(cacheDir, sessionId + '.json'));
+  } catch (err) {
+    // 保存前（ENOENT）は正常系なので、debug でも出さない。
+    if (debug && err?.code !== 'ENOENT') warn('PID cache removal failed: ' + (err?.message ?? String(err)));
+  }
+}
+
+function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug, cacheOnly }) {
   if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
   const cacheFile = path.join(cacheDir, sessionId + '.json');
   const hit = readPidCache({ cacheFile, now, bootTime, isAlive, debug });
   if (hit !== null) return hit.pids;
+  if (cacheOnly) return null;
 
   let result = null;
   try {
@@ -839,7 +877,13 @@ function listProcesses(platform, exec = execFileSync) {
     return parseWinProcessJson(exec(executable, args, options).toString('utf8'));
   }
   if (platform === 'darwin') {
-    return parsePsTable(exec('/bin/ps', ['-axo', 'pid=,ppid=,comm='], options).toString('utf8'));
+    // comm と args はどちらも空白を含み得るため、同じ出力から列を切り分けられない。
+    const startedAt = performance.now();
+    const rows = parsePsTable(exec('/bin/ps', ['-axo', 'pid=,ppid=,comm='], options).toString('utf8'));
+    const remaining = Math.floor(PROCESS_LIST_TIMEOUT_MS - (performance.now() - startedAt));
+    if (remaining <= 0) throw new Error('Process listing timed out');
+    const argsByPid = parsePsArgs(exec('/bin/ps', ['-axo', 'pid=,args='], { ...options, timeout: remaining }).toString('utf8'));
+    return rows.map((row) => ({ ...row, commandLine: argsByPid.get(row.pid) ?? '' }));
   }
   return [];
 }
@@ -853,14 +897,19 @@ function isAlive(pid) {
   }
 }
 
-function resolvePids(sessionId) {
+function usesPidCache() {
+  return !HAS_PROCFS && (process.platform === 'win32' || process.platform === 'darwin');
+}
+
+function resolvePids(sessionId, { cacheOnly }) {
   if (!HAS_PROCFS) {
     const platform = process.platform;
-    if (platform === 'win32' || platform === 'darwin') {
+    if (usesPidCache()) {
       return resolvePidsCached({
         sessionId,
         platform,
-        cacheDir: path.join(os.tmpdir(), 'anytime-agent-pids'),
+        cacheDir: PID_CACHE_DIR,
+        cacheOnly,
         startPid: process.pid,
         now: Date.now(),
         bootTime: Date.now() - os.uptime() * 1000,
@@ -901,7 +950,7 @@ function buildBody(mode, input, cwd, root, branch) {
   if (mode === 'edit-start' || mode === 'edit-end') {
     const fp = input.tool_input && input.tool_input.file_path;
     if (!fp) return null;
-    const pids = resolvePids(sid);
+    const pids = resolvePids(sid, { cacheOnly: true });
     return {
       sessionId: sid,
       editing: mode === 'edit-start',
@@ -914,7 +963,7 @@ function buildBody(mode, input, cwd, root, branch) {
     };
   }
   if (mode === 'bash-start' || mode === 'bash-end') {
-    const pids = resolvePids(sid);
+    const pids = resolvePids(sid, { cacheOnly: true });
     return {
       sessionId: sid,
       editing: mode === 'bash-start',
@@ -1058,7 +1107,16 @@ async function main() {
   }
 
   // SessionStart はワーカーへ送る状態を持たない。
-  if (mode === 'session-start') process.exit(0);
+  if (mode === 'session-start') {
+    if (usesPidCache()) {
+      dropPidCache({
+        sessionId: input?.session_id,
+        cacheDir: PID_CACHE_DIR,
+        debug: process.env.ANYTIME_AGENT_DEBUG === '1',
+      });
+    }
+    process.exit(0);
+  }
 
   // 2) agent-status ワーカーへの POST（Agent マッピング UI 用）
   const wk = resolveWorker(cwd);
@@ -1093,6 +1151,10 @@ async function main() {
     }
   } catch (err) {
     warn(\`worker post failed: \${err.message}\`);
+  }
+  // 一覧取得で状態送信を待たせない。フックが上限で打ち切られても、失うのは PID の保存だけ。
+  if (mode === 'edit-end' || mode === 'bash-end') {
+    if (usesPidCache()) resolvePids(body.sessionId, { cacheOnly: false });
   }
 }
 
