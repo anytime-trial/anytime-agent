@@ -194,6 +194,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 
 // プランの置き場所は環境ごとに違うため、絶対パスでなくフォルダ名で見分ける。
@@ -671,11 +672,205 @@ function loopCheck(input, cwd) {
   return 2;
 }
 
-// claude CLI プロセスと親シェル（ターミナル）の PID を /proc の祖先から解決する。
-// airspace.cjs の findClaudePid と同じ判定（comm が 'claude' で始まる。WSL 相互運用では claude.exe になり得る）。
-// 非 Linux（/proc なし）・プロセス消滅時は null（PID なしで続行。ゲートと同じ fail-open）。
-function resolvePids() {
-  if (!HAS_PROCFS) return null; // Windows・macOS。読みに行くと毎回 ENOENT の警告になる
+const PID_FAILURE_TTL_MS = 10 * 60 * 1000;
+const PROCESS_LIST_TIMEOUT_MS = 2000;
+const MAX_PROCESS_ANCESTORS = 16;
+const WINDOWS_SHELLS = new Set([
+  'cmd.exe', 'powershell.exe', 'pwsh.exe', 'bash.exe', 'sh.exe', 'zsh.exe', 'fish.exe', 'nu.exe',
+]);
+
+function parsePsTable(text) {
+  const rows = [];
+  for (const line of text.split('\\n')) {
+    const match = /^(\\d+)\\s+(\\d+)\\s+(.+)$/.exec(line.trim());
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const ppid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) continue;
+    const comm = match[3];
+    rows.push({ pid, ppid, name: comm.slice(comm.lastIndexOf('/') + 1), commandLine: '' });
+  }
+  return rows;
+}
+
+function parseWinProcessJson(text) {
+  // 読めない出力は例外のまま呼び出し側へ渡す。ここで握ると、失敗の理由を debug で出せない。
+  const parsed = JSON.parse(text.replace(/^\\uFEFF/, ''));
+  const rows = [];
+  for (const entry of Array.isArray(parsed) ? parsed : [parsed]) {
+    // 形の違う行は 1 件だけ捨てる。全体を捨てると、無関係なプロセス 1 件で解決が止まる。
+    if (!entry || typeof entry !== 'object') continue;
+    const { ProcessId, ParentProcessId, Name, CommandLine } = entry;
+    if (!Number.isSafeInteger(ProcessId) || ProcessId < 0 ||
+        !Number.isSafeInteger(ParentProcessId) || ParentProcessId < 0 || typeof Name !== 'string') {
+      continue;
+    }
+    rows.push({
+      pid: ProcessId,
+      ppid: ParentProcessId,
+      name: Name,
+      commandLine: typeof CommandLine === 'string' ? CommandLine : '',
+    });
+  }
+  return rows;
+}
+
+function processAncestors(rows, startPid) {
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const visited = new Set([startPid]);
+  const ancestors = [];
+  let pid = byPid.get(startPid)?.ppid;
+  // Windows では親 PID が再利用され、循環することがある。
+  for (let depth = 0; depth < MAX_PROCESS_ANCESTORS; depth += 1) {
+    if (visited.has(pid)) break;
+    const parent = byPid.get(pid);
+    if (!parent) break;
+    ancestors.push(parent);
+    visited.add(pid);
+    pid = parent.ppid;
+  }
+  return ancestors;
+}
+
+function windowsTerminalPid(ancestors) {
+  let terminalPid;
+  for (const parent of ancestors) {
+    const name = parent.name.toLowerCase();
+    if (WINDOWS_SHELLS.has(name)) {
+      terminalPid = parent.pid;
+    } else if (name !== 'node.exe') {
+      break;
+    }
+  }
+  return terminalPid;
+}
+
+function findSessionPids(rows, startPid, platform) {
+  const ancestors = processAncestors(rows, startPid);
+  let claudeIndex = ancestors.findIndex((row) => row.name.toLowerCase().startsWith('claude'));
+  if (claudeIndex === -1 && platform === 'win32') {
+    claudeIndex = ancestors.findIndex((row) => row.name.toLowerCase() === 'node.exe' &&
+      /@anthropic-ai[\\\\/]claude-code|claude-code[\\\\/]cli\\.js/i.test(row.commandLine));
+  }
+  if (claudeIndex === -1) return null;
+  const { pid, ppid } = ancestors[claudeIndex];
+  const terminalPid = platform === 'win32'
+    ? windowsTerminalPid(ancestors.slice(claudeIndex + 1))
+    : Number.isFinite(ppid) && ppid > 1 ? ppid : undefined;
+  return { pid, terminalPid };
+}
+
+function isPositivePid(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+// 保存値を読む。使えるなら { pids }（pids が null なら、失敗を保存済み）、使えなければ null。
+function readPidCache({ cacheFile, now, bootTime, isAlive, debug }) {
+  let cached;
+  try {
+    // OS の起動より前の保存値は捨てる。再起動で PID は振り直され、生存確認だけでは別のプロセスを指し得る。
+    if (fs.statSync(cacheFile).mtimeMs < bootTime) return null;
+    cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  } catch (err) {
+    // 保存前（ENOENT）は正常系なので、debug でも出さない。
+    if (debug && err?.code !== 'ENOENT') warn('PID cache read failed: ' + (err?.message ?? String(err)));
+    return null;
+  }
+  // 一時フォルダのファイルは他のプロセスも書ける。正の整数だけを通す（値は hover の Markdown に出る）。
+  if (isPositivePid(cached?.pid) && isAlive(cached.pid)) {
+    return { pids: { pid: cached.pid, terminalPid: isPositivePid(cached.terminalPid) ? cached.terminalPid : undefined } };
+  }
+  const sinceFailure = now - cached?.failedAt;
+  return sinceFailure >= 0 && sinceFailure < PID_FAILURE_TTL_MS ? { pids: null } : null;
+}
+
+// SHORTCUT: 終わったセッションのキャッシュを消さない. ceiling: 1 セッションにつき数十バイトのファイル 1 つ. upgrade: 一時フォルダの肥大が報告されたら、書き込み時に古いファイルを消す.
+function writePidCache(cacheFile, value, debug) {
+  // 同時に走るフックが途中まで書いた JSON を読まないよう、別名で書いてから置き換える。
+  const temporaryPath = cacheFile + '.' + randomUUID() + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(temporaryPath, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temporaryPath, cacheFile);
+  } catch (err) {
+    if (debug) warn('PID cache write failed: ' + (err?.message ?? String(err)));
+    try {
+      fs.rmSync(temporaryPath, { force: true });
+    } catch (cleanupErr) {
+      if (debug) warn('PID cache cleanup failed: ' + (cleanupErr?.message ?? String(cleanupErr)));
+    }
+  }
+}
+
+function resolvePidsCached({ sessionId, platform, cacheDir, startPid, now, bootTime, listProcesses, isAlive, debug }) {
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return null;
+  const cacheFile = path.join(cacheDir, sessionId + '.json');
+  const hit = readPidCache({ cacheFile, now, bootTime, isAlive, debug });
+  if (hit !== null) return hit.pids;
+
+  let result = null;
+  try {
+    const rows = listProcesses(platform);
+    result = findSessionPids(rows, startPid, platform);
+    if (result === null && debug) warn('claude process not found among ' + rows.length + ' processes');
+  } catch (err) {
+    if (debug) warn('Process listing failed: ' + (err?.message ?? String(err)));
+  }
+  writePidCache(cacheFile, result ?? { failedAt: now }, debug);
+  return result;
+}
+
+function listProcesses(platform, exec = execFileSync) {
+  const options = {
+    timeout: PROCESS_LIST_TIMEOUT_MS,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  };
+  if (platform === 'win32') {
+    // cwd に置かれた同名の実行ファイルを拾わないよう、絶対パスで起動する。
+    const executable = path.join(process.env.SystemRoot || process.env.windir || 'C:\\\\Windows',
+      'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    if (!path.isAbsolute(executable)) throw new Error('PowerShell path must be absolute');
+    const args = [
+      '-NoProfile', '-NonInteractive', '-NoLogo', '-Command',
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress',
+    ];
+    return parseWinProcessJson(exec(executable, args, options).toString('utf8'));
+  }
+  if (platform === 'darwin') {
+    return parsePsTable(exec('/bin/ps', ['-axo', 'pid=,ppid=,comm='], options).toString('utf8'));
+  }
+  return [];
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+function resolvePids(sessionId) {
+  if (!HAS_PROCFS) {
+    const platform = process.platform;
+    if (platform === 'win32' || platform === 'darwin') {
+      return resolvePidsCached({
+        sessionId,
+        platform,
+        cacheDir: path.join(os.tmpdir(), 'anytime-agent-pids'),
+        startPid: process.pid,
+        now: Date.now(),
+        bootTime: Date.now() - os.uptime() * 1000,
+        listProcesses,
+        isAlive,
+        debug: process.env.ANYTIME_AGENT_DEBUG === '1',
+      });
+    }
+    return null;
+  }
   let current = process.pid;
   for (let depth = 0; depth < 8; depth += 1) {
     let comm = '';
@@ -706,7 +901,7 @@ function buildBody(mode, input, cwd, root, branch) {
   if (mode === 'edit-start' || mode === 'edit-end') {
     const fp = input.tool_input && input.tool_input.file_path;
     if (!fp) return null;
-    const pids = resolvePids();
+    const pids = resolvePids(sid);
     return {
       sessionId: sid,
       editing: mode === 'edit-start',
@@ -719,7 +914,7 @@ function buildBody(mode, input, cwd, root, branch) {
     };
   }
   if (mode === 'bash-start' || mode === 'bash-end') {
-    const pids = resolvePids();
+    const pids = resolvePids(sid);
     return {
       sessionId: sid,
       editing: mode === 'bash-start',
