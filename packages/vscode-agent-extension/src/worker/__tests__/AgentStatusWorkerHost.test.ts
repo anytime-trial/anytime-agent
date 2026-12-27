@@ -61,6 +61,7 @@ describe('AgentStatusWorkerHost', () => {
     host = createHost('process.exit(1);');
     host.start();
     await waitFor(() => pids().length >= 3);
+    expect(pids().length).toBeGreaterThanOrEqual(3);
   });
 
   it('他のウィンドウのワーカーが居なくなったら、自分で起動する', async () => {

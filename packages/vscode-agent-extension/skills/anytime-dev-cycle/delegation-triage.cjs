@@ -131,31 +131,66 @@ function verifyResult(available) {
   return { available, checked: true, status: available ? 'ok' : 'ng' };
 }
 
+const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
+
+/** 先頭の `cd <dir> &&` を切り離す。その形でなければ null。 */
+function splitLeadingCd(command) {
+  const at = command.indexOf('&&');
+  if (at === -1) return null;
+  const dir = /^cd\s+(\S+)$/.exec(command.slice(0, at).trim())?.[1];
+  const body = command.slice(at + 2).trim();
+  return dir === undefined || body === '' ? null : { dir, body };
+}
+
+/**
+ * `npm [run] <script> [-w <pkg>] [-- 引数]` を読む。それ以外の形は null。
+ * isRun は `run` の有無で、省略形（`npm test`）と区別するために返す。
+ */
+function parseNpmScript(body) {
+  const [npm, ...rest] = body.split(/\s+/);
+  if (npm !== 'npm') return null;
+  const isRun = rest[0] === 'run' && rest.length > 1;
+  if (isRun) rest.shift();
+  const script = rest.shift();
+  if (script === undefined || script.startsWith('-')) return null;
+  const inline = /^(?:-w|--workspace)=(.+)$/.exec(rest[0] ?? '');
+  let workspace = inline?.[1];
+  if (inline) rest.shift();
+  else if (rest[0] === '-w' || rest[0] === '--workspace') {
+    [, workspace] = rest.splice(0, 2);
+    if (workspace === undefined) return null;
+  }
+  return rest.length === 0 || rest[0] === '--' ? { isRun, script, workspace } : null;
+}
+
 /** 検証コマンドを機械検査し、認識不能な書式は checked=false で通過させる。 */
 function checkVerifyCommand(command, workspace) {
-  if (typeof command !== 'string' || command.trim() === '') {
+  if (!isFilled(command)) {
     return { available: false, checked: false, status: 'ng' };
   }
   const unchecked = { available: true, checked: false, status: 'unchecked' };
 
+  // 複数行のコマンドは先頭の行しか検査できない。
+  if (/[\r\n]/.test(command.trim())) return unchecked;
+
   // 先頭の `cd <dir> &&` だけは移動先を起点にして読む。それ以外の連結は一部しか
   // 検査できないため、ok と言わず unchecked にする。
-  const cdMatch = /^cd\s+(\S+)\s*&&\s*(.+)$/.exec(command.trim());
-  const baseDir = cdMatch ? path.resolve(workspace, unquote(cdMatch[1])) : workspace;
-  const body = cdMatch ? cdMatch[2].trim() : command.trim();
+  const moved = splitLeadingCd(command.trim());
+  const baseDir = moved ? path.resolve(workspace, unquote(moved.dir)) : workspace;
+  const body = moved?.body ?? command.trim();
   if (!fs.existsSync(baseDir)) return verifyResult(false);
   if (/[;|&]/.test(body)) return unchecked;
 
   // `npm run <script>` に加え、lifecycle 省略形（`npm test` 等）も解決する。
   // Why not: 省略形を任意の語へ広げない — `npm install -w <pkg>` を script 名と誤読し、
   // scripts に install が無いだけで E3（検証手段なし）へ倒れてしまうため、集合で限定する。
-  const npmMatch = /^npm\s+(run\s+)?([^\s-]\S*)(?:\s+(?:-w|--workspace)(?:\s+|=)(\S+))?(?:\s+--(?:\s.*)?)?$/.exec(body);
-  if (npmMatch && (npmMatch[1] !== undefined || NPM_LIFECYCLE_SHORTHANDS.has(npmMatch[2]))) {
+  const npm = parseNpmScript(body);
+  if (npm && (npm.isRun || NPM_LIFECYCLE_SHORTHANDS.has(npm.script))) {
     const packageJson =
-      npmMatch[3] === undefined
+      npm.workspace === undefined
         ? readPackageJson(path.join(baseDir, 'package.json'))
-        : findWorkspacePackage(workspace, unquote(npmMatch[3]));
-    return verifyResult(typeof packageJson?.scripts?.[npmMatch[2]] === 'string');
+        : findWorkspacePackage(workspace, unquote(npm.workspace));
+    return verifyResult(typeof packageJson?.scripts?.[npm.script] === 'string');
   }
 
   // Why not: `(.+)$` で受けない — 対象パスの後ろに続くフラグ（`-p tsconfig.json --noEmit`・
@@ -186,13 +221,13 @@ function decideDelegation(inputs) {
     exclusion = 'E1';
   } else if (inputs.paths.length === 0) {
     exclusion = 'E5';
-  } else if (typeof inputs.docOnly === 'string' && inputs.docOnly.trim() !== '') {
+  } else if (isFilled(inputs.docOnly)) {
     exclusion = 'E6';
-  } else if (typeof inputs.manualVerify === 'string' && inputs.manualVerify.trim() !== '') {
+  } else if (isFilled(inputs.manualVerify)) {
     exclusion = 'E3';
     verify = { checked: false, status: 'manual' };
   } else {
-    if (typeof inputs.verify !== 'string' || inputs.verify.trim() === '') {
+    if (!isFilled(inputs.verify)) {
       throw new ArgumentError(
         '--verify は必須です。自動検証が無いタスクは --manual-verify "<理由>"、文書だけのタスクは --doc-only "<理由>" を指定してください',
       );
@@ -201,7 +236,7 @@ function decideDelegation(inputs) {
     if (!verify.available) {
       return { decision: 'replan', exclusion: 'E3', verifyChecked: verify.checked, verifyStatus: 'ng' };
     }
-    if (typeof inputs.interactiveDesign === 'string' && inputs.interactiveDesign.trim() !== '') {
+    if (isFilled(inputs.interactiveDesign)) {
       exclusion = 'E4';
     } else if (inputs.files <= 1 && inputs.lines < 20) {
       exclusion = 'E2';

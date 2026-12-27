@@ -52,12 +52,16 @@ function git(root, args) {
   return execFileSync('git', ['--literal-pathspecs', '-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
+function errorMessage(e) {
+  return e instanceof Error ? e.message : String(e);
+}
+
 function currentBranch(root) {
   let branch = '';
   try {
     branch = git(root, ['symbolic-ref', '--short', 'HEAD']);
   } catch (e) {
-    fail(`ブランチ上にいない（detached HEAD）ため公開できない（${e instanceof Error ? e.message : String(e)}）`);
+    fail(`ブランチ上にいない（detached HEAD）ため公開できない（${errorMessage(e)}）`);
   }
   return branch;
 }
@@ -76,7 +80,7 @@ function assertPublishable(root, rel) {
   try {
     stat = fs.lstatSync(abs);
   } catch (e) {
-    fail(`${rel}: ファイルが無い（${e instanceof Error ? e.message : String(e)}）`);
+    fail(`${rel}: ファイルが無い（${errorMessage(e)}）`);
   }
   if (!stat.isFile()) fail(`${rel}: 通常のファイルでない（シンボリックリンク・ディレクトリは公開しない）`);
   const real = fs.realpathSync(abs);
@@ -85,7 +89,7 @@ function assertPublishable(root, rel) {
 
 function gitErrorText(e) {
   const stderr = e && typeof e === 'object' && 'stderr' in e ? String(e.stderr) : '';
-  return stderr.trim() || (e instanceof Error ? e.message : String(e));
+  return stderr.trim() || errorMessage(e);
 }
 
 /**
@@ -138,38 +142,38 @@ function syncWithOrigin(root, branch) {
   }
 }
 
-function main(argv) {
-  const [root, messageFile, ...rels] = argv;
-  if (!root || !messageFile || rels.length === 0) {
-    fail('使い方: docs-publish.cjs <docsRoot> <コミットメッセージのファイル> <相対パス>...');
-  }
+function assertRepoRoot(root) {
   let top;
   try {
     top = git(root, ['rev-parse', '--show-toplevel']);
   } catch (e) {
-    fail(`docsRoot が git リポジトリでない: ${root}（${e instanceof Error ? e.message : String(e)}）`);
+    fail(`docsRoot が git リポジトリでない: ${root}（${errorMessage(e)}）`);
   }
   if (fs.realpathSync(top) !== fs.realpathSync(root)) fail(`docsRoot が git リポジトリのルートでない: ${root}`);
+}
+
+function assertMessage(messageFile) {
   let message = '';
   try {
     message = fs.readFileSync(messageFile, 'utf8');
   } catch (e) {
-    fail(`コミットメッセージのファイルを読めない: ${messageFile}（${e instanceof Error ? e.message : String(e)}）`);
+    fail(`コミットメッセージのファイルを読めない: ${messageFile}（${errorMessage(e)}）`);
   }
   if (message.trim().length === 0) fail('コミットメッセージが空');
-  for (const rel of rels) assertPublishable(root, rel);
+}
 
-  // push は HEAD までの全コミットを送る。未 push のコミットが既にあると、ここで検査していない内容まで公開される
-  const branch = currentBranch(root);
-  syncWithOrigin(root, branch);
+function assertNothingUnpushed(root, branch) {
   let ahead = '';
   try {
     ahead = git(root, ['rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`]);
   } catch (e) {
-    fail(`origin/${branch} が無いため、未 push のコミットの有無を確かめられない（${e instanceof Error ? e.message : String(e)}）`);
+    fail(`origin/${branch} が無いため、未 push のコミットの有無を確かめられない（${errorMessage(e)}）`);
   }
   if (ahead !== '0') fail(`未 push のコミットが ${ahead} 件ある。検査していない内容を公開しないよう、公開を止めた`);
+}
 
+/** 指定したパスだけをコミットして push する。push に失敗したら、自分のコミットを取り消して終了する。 */
+function commitAndPush(root, branch, messageFile, rels) {
   const commit = { before: git(root, ['rev-parse', 'HEAD']), mine: '' };
   try {
     // `--` より後ろはパスとして扱われる。commit にもパスを渡し、他人がステージした変更を巻き込まない
@@ -185,12 +189,28 @@ function main(argv) {
     const undone = undoOwnCommit(root, branch, commit, rels);
     fail(`push に失敗した: ${gitErrorText(e)}。${undone}`);
   }
+}
+
+function main(argv) {
+  const [root, messageFile, ...rels] = argv;
+  if (!root || !messageFile || rels.length === 0) {
+    fail('使い方: docs-publish.cjs <docsRoot> <コミットメッセージのファイル> <相対パス>...');
+  }
+  assertRepoRoot(root);
+  assertMessage(messageFile);
+  for (const rel of rels) assertPublishable(root, rel);
+
+  // push は HEAD までの全コミットを送る。未 push のコミットが既にあると、ここで検査していない内容まで公開される
+  const branch = currentBranch(root);
+  syncWithOrigin(root, branch);
+  assertNothingUnpushed(root, branch);
+  commitAndPush(root, branch, messageFile, rels);
 
   let origin = '';
   try {
     origin = git(root, ['remote', 'get-url', 'origin']);
   } catch (e) {
-    process.stderr.write(`[docs-publish] origin の URL を取得できない: ${e instanceof Error ? e.message : String(e)}\n`);
+    process.stderr.write(`[docs-publish] origin の URL を取得できない: ${errorMessage(e)}\n`);
   }
   for (const rel of rels) {
     const url = toBlobUrl(origin, branch, rel);

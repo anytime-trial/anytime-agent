@@ -53,7 +53,7 @@ function git(repoRoot: string, args: readonly string[], env?: NodeJS.ProcessEnv)
  * 先頭の `.` と連続する `.` は git が ref 名として受け付けないため置き換える。
  */
 export function worktreeSlug(repoRoot: string): string {
-  const base = (repoRoot.split('/').filter((s) => s !== '').at(-1) ?? 'repo')
+  const base = (repoRoot.split('/').findLast((s) => s !== '') ?? 'repo')
     .replaceAll(/[^\w.-]/g, '_')
     .replaceAll(/(?:^\.+)|(?:\.{2,})/g, '_');
   const hash = createHash('sha1').update(repoRoot).digest('hex').slice(0, 6);

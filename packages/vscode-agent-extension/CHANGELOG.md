@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - Agent mapping: the session hover now shows the PID and the terminal PID on Windows and macOS too. Until now they were resolved only through `/proc` (Linux and WSL). On Windows the hook reads the process list once per session through PowerShell (`Get-CimInstance Win32_Process`) and takes the topmost shell above the claude process as the terminal, so an intermediate `cmd.exe` or `node.exe` does not shift it. On macOS it uses `ps`. The result is cached per session in the OS temp folder, and a failure is cached for 10 minutes; a failure never blocks the hook or prints a warning (set `ANYTIME_AGENT_DEBUG=1` to see the reason). The collision check between concurrent sessions still works only on Linux and WSL.
 
+### Fixed
+
+- Agent Note: a page whose `title` is empty no longer shows the next front matter line or a stray quotation mark as its title.
+- The output log now shows the contents of errors that are not `Error` objects instead of `[object Object]`.
+- Bundled skill `anytime-cross-review`: code fences are now recognized when the Codex output uses CRLF line endings.
+
 ## [2.3.2] - 2026-12-26
 
 ### Changed

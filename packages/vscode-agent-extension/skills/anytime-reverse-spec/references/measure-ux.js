@@ -57,7 +57,7 @@ async () => {
   const effectiveBg = (el) => {
     const stack = [];
     let node = el;
-    while (node && node.nodeType === 1) {
+    while (node?.nodeType === 1) {
       const c = parseColor(getComputedStyle(node).backgroundColor);
       if (c && c.a > 0) {
         stack.push(c);
@@ -108,8 +108,8 @@ async () => {
     if (!fg) continue;
     const bg = effectiveBg(el);
     const r = ratio(blend(fg, bg), bg);
-    const px = parseFloat(cs.fontSize) || 16;
-    const bold = (parseInt(cs.fontWeight, 10) || 400) >= 700;
+    const px = Number.parseFloat(cs.fontSize) || 16;
+    const bold = (Number.parseInt(cs.fontWeight, 10) || 400) >= 700;
     const large = px >= 24 || (px >= 18.66 && bold);
     const threshold = large ? CONTRAST_AA_LARGE : CONTRAST_AA;
     if (r < threshold) {
@@ -144,7 +144,7 @@ async () => {
   // 3) 操作要素のアクセシブル名（リンク・ボタン）
   const accName = (el) => {
     const aria = el.getAttribute('aria-label');
-    if (aria && aria.trim()) return aria.trim();
+    if (aria?.trim()) return aria.trim();
     const labelledby = el.getAttribute('aria-labelledby');
     if (labelledby) {
       const ref = document.getElementById(labelledby.split(/\s+/)[0]);
@@ -152,9 +152,9 @@ async () => {
     }
     if (text(el)) return text(el);
     const title = el.getAttribute('title');
-    if (title && title.trim()) return title.trim();
+    if (title?.trim()) return title.trim();
     const img = el.querySelector('img[alt]');
-    if (img && img.getAttribute('alt').trim()) return img.getAttribute('alt').trim();
+    if (img?.getAttribute('alt').trim()) return img.getAttribute('alt').trim();
     const svgTitle = el.querySelector('svg title');
     if (svgTitle && text(svgTitle)) return text(svgTitle);
     return '';
@@ -217,7 +217,7 @@ async () => {
       add('focusIndicatorMissing', { selector: selectorOf(el), text: text(el) });
     }
   }
-  if (activeBefore && activeBefore.focus) activeBefore.focus({ preventScroll: true });
+  if (activeBefore?.focus) activeBefore.focus({ preventScroll: true });
 
   // 7a) 制約のある入力形式の事前制御（チェックリスト 5-3）
   // ラベル・placeholder・name が特定の形式を示唆しているのに type="text" のまま放置され、
@@ -278,7 +278,7 @@ async () => {
     const expectedChars = Number.isFinite(maxLength) && maxLength > 0 ? maxLength : boundedByType;
     if (!expectedChars || expectedChars > 30) continue; // 上限が緩い欄は「短い入力」ではない
     const cs = getComputedStyle(el);
-    const px = parseFloat(cs.fontSize) || 16;
+    const px = Number.parseFloat(cs.fontSize) || 16;
     const expectedPx = expectedChars * px * CHAR_WIDTH_RATIO;
     const actualPx = el.getBoundingClientRect().width;
     if (actualPx > expectedPx * WIDTH_TOLERANCE) {
@@ -307,9 +307,9 @@ async () => {
     const content = (el.textContent || '').trim();
     if (content.length < MIN_TEXT_FOR_READABILITY) continue;
     const cs = getComputedStyle(el);
-    const px = parseFloat(cs.fontSize) || 16;
+    const px = Number.parseFloat(cs.fontSize) || 16;
     const declared = cs.lineHeight !== 'normal';
-    const lh = declared ? parseFloat(cs.lineHeight) : px * 1.2;
+    const lh = declared ? Number.parseFloat(cs.lineHeight) : px * 1.2;
     const lineHeightRatio = Math.round((lh / px) * 100) / 100;
     let lineCount = 0;
     try {
@@ -369,7 +369,7 @@ async () => {
         .filter((el) => !el.closest('article,section,aside,nav')).length,
     },
     skipLink: !!document.querySelector('a[href^="#"]:first-of-type'),
-    viewportMeta: (document.querySelector('meta[name="viewport"]') || {}).content || null,
+    viewportMeta: document.querySelector('meta[name="viewport"]')?.content || null,
     duplicateIds: (() => {
       const ids = {};
       const dups = [];
@@ -443,7 +443,7 @@ async () => {
     clsObs.observe({ type: 'layout-shift', buffered: true });
     const lcpObs = new PerformanceObserver((list) => {
       const entries = list.getEntries();
-      if (entries.length) lcp = entries[entries.length - 1].startTime;
+      if (entries.length) lcp = entries.at(-1).startTime;
     });
     lcpObs.observe({ type: 'largest-contentful-paint', buffered: true });
     await new Promise((resolve) => setTimeout(resolve, 500));

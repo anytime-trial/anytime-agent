@@ -138,6 +138,30 @@ function isStaleRendering(template: string, opts: InstallTemplatedSkillOptions, 
   return values !== null && opts.isStaleValues(values);
 }
 
+/** 既存の SKILL.md を残すなら、その結果を返す。書き込むべきなら null。 */
+function keepExisting(args: {
+  readonly opts: InstallTemplatedSkillOptions;
+  readonly template: string;
+  readonly rendered: string;
+  readonly current: string | null;
+  readonly logger: NonNullable<InstallTemplatedSkillOptions['logger']>;
+}): InstallTemplatedSkillResult | null {
+  const { opts, template, rendered, current, logger } = args;
+  if (current === null) return null;
+  if (current === rendered) {
+    logger.info(`[install-skills] ${opts.skillName} SKILL.md up-to-date`);
+    return { installed: false, skipped: true, preserved: false, upgraded: false };
+  }
+  if (!isStaleRendering(template, opts, current)) {
+    logger.info(
+      `[install-skills] ${opts.skillName} SKILL.md exists with local edits, preserving (pass force: true to overwrite)`,
+    );
+    return { installed: false, skipped: false, preserved: true, upgraded: false };
+  }
+  logger.info(`[install-skills] ${opts.skillName} SKILL.md has stale placeholder values, re-rendering`);
+  return null;
+}
+
 export function installTemplatedSkill(opts: InstallTemplatedSkillOptions): InstallTemplatedSkillResult {
   const logger = opts.logger ?? NOOP_LOGGER;
   const force = opts.force === true;
@@ -164,34 +188,21 @@ export function installTemplatedSkill(opts: InstallTemplatedSkillOptions): Insta
     opts.version !== undefined && opts.markerFile !== undefined
       ? path.join(opts.claudeDir, 'skills', opts.markerFile)
       : null;
-  let upgraded = false;
-  if (markerPath !== null && opts.version !== undefined) {
-    const recorded = readSkillVersionMarker(markerPath, logger)[opts.skillName];
-    upgraded = recorded === undefined || recorded < opts.version;
-  }
+  const recorded = markerPath === null ? undefined : readSkillVersionMarker(markerPath, logger)[opts.skillName];
+  const upgraded =
+    markerPath !== null && opts.version !== undefined && (recorded === undefined || recorded < opts.version);
 
   if (!force && !upgraded) {
-    const current = readIfExists(targetPath);
-    if (current !== null) {
-      if (current === rendered) {
-        logger.info(`[install-skills] ${opts.skillName} SKILL.md up-to-date`);
-        return { installed: false, skipped: true, preserved: false, upgraded: false };
-      }
-      if (!isStaleRendering(template, opts, current)) {
-        logger.info(
-          `[install-skills] ${opts.skillName} SKILL.md exists with local edits, preserving (pass force: true to overwrite)`,
-        );
-        return { installed: false, skipped: false, preserved: true, upgraded: false };
-      }
-      logger.info(`[install-skills] ${opts.skillName} SKILL.md has stale placeholder values, re-rendering`);
-    }
+    const kept = keepExisting({ opts, template, rendered, current: readIfExists(targetPath), logger });
+    if (kept !== null) return kept;
   }
 
   try {
     fs.mkdirSync(targetDir, { recursive: true });
     fs.writeFileSync(targetPath, rendered, { encoding: 'utf-8' });
+    const note = upgraded ? ` (upgraded to v${String(opts.version)})` : '';
     logger.info(
-      `[install-skills] installed ${opts.skillName} SKILL.md → ${targetPath}${upgraded ? ` (upgraded to v${String(opts.version)})` : ''}`,
+      `[install-skills] installed ${opts.skillName} SKILL.md → ${targetPath}${note}`,
     );
   } catch (err) {
     logger.error(

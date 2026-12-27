@@ -67,7 +67,7 @@ function parseSnapshot(value: unknown): ClaudeUsageSnapshot | null {
     return null;
   }
   const rows = value.rows.map(parseRow);
-  if (rows.some(row => row === null)) {
+  if (rows.includes(null)) {
     return null;
   }
   return {
