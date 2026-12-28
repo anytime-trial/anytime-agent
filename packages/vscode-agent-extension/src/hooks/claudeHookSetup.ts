@@ -566,7 +566,6 @@ function judgmentLogPrompt(sessionId, cwd, source) {
     '',
     '- 続きの作業なら、既存タスクの log.md に同じ見出しとセッション ID のブロックを足します。',
     '- 承認・決定・却下・訂正・drift 解決・レビュー対処・緊急操作・振り返り訂正・残り・完了の書式: ' + judgmentLogFormatDoc(cwd),
-    '- What 承認の前に mcp-trail の evaluate_doctrine_gate で代行の可否を評価し、結果を log.md に「承認」として書きます（このツールは記録しません）。',
   ].join('\\n');
 }
 
