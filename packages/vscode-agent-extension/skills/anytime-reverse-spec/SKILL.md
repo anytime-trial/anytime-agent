@@ -1,7 +1,7 @@
 ---
 name: anytime-reverse-spec
 disable-model-invocation: true
-argument-hint: "[chapter=N|all] [mode=additive|diff|wash-away] [community=ID] [dry-run] [evaluate=true] | <外部サイトの URL> [only=design|ux|report]"
+argument-hint: "[chapter=N|all] [mode=additive|diff|wash-away] [community=ID] [dry-run] | <外部サイトの URL> [only=design|ux|report]"
 description: "手動起動専用（`/anytime-reverse-spec`。モデルは自動起動しない）。Trail DB のコードグラフ・DB スキーマ・外部 I/F・画面定義から基本設計書一式を自動生成する（「基本設計書を生成」「basic-design」「リバース設計書」）。任意リポジトリ対応（outputDir / repoRoot / schemaGlobs / interfaceGlobs / screenGlobs）。引数に URL、または「外部サイトのデザインを抽出」「UI/UX をリバースエンジニアリング」「このサイトの DESIGN.md を作って」「ユーザビリティ評価」「アクセシビリティを診断」を渡すと外形リバースモード（references/ux-archeologist.ja.md）。手元の CSS/スクリーンショットからは design-md、暗黙知の明文化は anytime-dev-retro。"
 ---
 
@@ -31,11 +31,10 @@ description: "手動起動専用（`/anytime-reverse-spec`。モデルは自動�
 
 | 引数 | モード | 読む手順書 |
 | --- | --- | --- |
-| `evaluate=true` | 評価 | `references/evaluation.ja.md` |
 | URL、または外部サイトのデザイン抽出・UI/UX 評価の依頼 | 外形リバース | `references/ux-archeologist.ja.md` |
 | それ以外 | 基本設計書の生成（本編） | 下の実行順 |
 
-外形リバースモード（旧 `anytime-ux-archeologist`）は、ソースコードにアクセスできない稼働中の Web アプリを対象に、`DESIGN.md`・`ux-concept.md`・`ux-report.md` を出力する。外形リバースモードでは、本編の前提ガードと Phase 0〜5 を実行しない。評価モードでは、ガード 1（`repoRoot` の解決）と `{outputDir}` の解決だけを行い、ほかのガードと Phase 0〜5 は実行しない。CSS/Tailwind 設定やスクリーンショットが手元にある場合はスキル `design-md`（あれば）、暗黙知の明文化は `anytime-dev-retro` の doctrine 抽出モードを使う。
+外形リバースモード（旧 `anytime-ux-archeologist`）は、ソースコードにアクセスできない稼働中の Web アプリを対象に、`DESIGN.md`・`ux-concept.md`・`ux-report.md` を出力する。外形リバースモードでは、本編の前提ガードと Phase 0〜5 を実行しない。CSS/Tailwind 設定やスクリーンショットが手元にある場合はスキル `design-md`（あれば）、暗黙知の明文化は `anytime-dev-retro` の doctrine 抽出モードを使う。
 
 ## 本編の実行順
 
@@ -64,7 +63,7 @@ description: "手動起動専用（`/anytime-reverse-spec`。モデルは自動�
 | --- | --- | --- |
 | Phase 0 の抽出、README の探索、画面の 1 文要約（章 6） | `haiku` | `low` |
 | 章 4・5・8・10・11（抽出結果の整理と説明文） | `sonnet` | `low` |
-| 章 3・9（コードと業務の読み取り）、評価モードの採点 | `sonnet` | `medium` |
+| 章 3・9（コードと業務の読み取り） | `sonnet` | `medium` |
 
 章 0・1・2・6・7 は、集計と転記が中心のためメインが組み立てる。
 
@@ -105,11 +104,9 @@ description: "手動起動専用（`/anytime-reverse-spec`。モデルは自動�
 | `schemaGlobs` | glob 配列（`repoRoot` 起点） | `["**/migrations/**/*.sql", "prisma/schema.prisma", "**/schema.prisma", "**/schema/**/*.{ts,js,sql}", "**/entities/**/*.{ts,js}", "**/models/**/*.{ts,js,py,rb}", "db/structure.sql"]` | データ永続化定義の検索範囲。SQL DDL（PostgreSQL / MySQL / Supabase 等）、SQLite テーブル定義、Prisma / Drizzle / TypeORM / Sequelize / SQLAlchemy / ActiveRecord などの ORM スキーマを横断的に拾う。サブエージェントが内容から DB 種別を判定する。該当ファイル 0 件なら章 4 を「データ永続化未検出」プレースホルダで縮退生成 |
 | `interfaceGlobs` | glob 配列（`repoRoot` 起点） | `["packages/*/src/**/*.{ts,js}", "src/**/*.{ts,js,py,go,rb}", "app/**/route.{ts,js}", "pages/api/**/*.{ts,js}", "**/handlers/**/*.{ts,js,py,go}"]` | プログラム外部 I/F 定義の検索範囲。REST（Express / Hono / Fastify / Koa / Next.js Route Handlers）、GraphQL リゾルバ、gRPC サービス、tRPC、MCP ツール、CLI コマンド、Webhook ハンドラなどを統合的に拾う。サブエージェントが種別（HTTP / GraphQL / MCP / CLI 等)を判定して章 5 のセクション分けに反映する |
 | `screenGlobs` | glob 配列（`repoRoot` 起点） | `["app/**/page.{tsx,jsx,vue,svelte}", "pages/**/*.{tsx,jsx,vue,svelte}", "src/pages/**/*.{tsx,jsx,vue,svelte}", "src/views/**/*.{tsx,jsx,vue,svelte}", "src/screens/**/*.{tsx,jsx}", "**/router*.{ts,js,tsx}", "**/routes.{ts,js,tsx}", "packages/*-extension*/src/**/*Webview*.{ts,tsx}"]` | 画面（ユーザー視点の View / Page）と画面遷移定義の検索範囲。Next.js App/Pages Router、React Router、Vue Router、Svelte routes、VS Code 拡張の WebView を横断的に拾う。サブエージェントがファイルから「画面 ID（パス or コンポーネント名）」「画面名」「主操作と遷移先」を抽出し、章 6 の画面一覧と遷移図に使う。0 件なら章 6 を「画面未検出（バックエンド/ライブラリ）」プレースホルダで縮退生成 |
-| `evaluate` | `true` / `false` | `false` | `true` の場合、章生成 (Phase 0〜5) はスキップし、評価モード (Phase E1〜E4) のみ実行する。`outputDir` 直下の markdown を git HEAD と比較して 3 軸 (Intent / Design / Completeness) で採点 |
-| `candidateDir` | 絶対パス | 未指定時は `outputDir` を使用 | 評価モードで採点対象とするディレクトリ。通常は `outputDir` と同一でよいが、テスト時など別ディレクトリと比較したい場合に明示 |
 
 > [!IMPORTANT]
-> `mode=wash-away` 指定時のみユーザー確認を必須とする（章 3 ファイル削除を伴う）。`_eval/` 配下 (評価レポート出力先) は wash-away の削除対象外。
+> `mode=wash-away` 指定時のみユーザー確認を必須とする（章 3 ファイル削除を伴う）。`_eval/` 配下（過去の評価レポートが残る場所）は wash-away の削除対象外。
 
 ## モード別動作
 
