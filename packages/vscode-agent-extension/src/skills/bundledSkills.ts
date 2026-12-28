@@ -31,7 +31,15 @@ export const BUNDLED_STATIC_SKILLS: readonly BundledSkill[] = [
   // コード・稼働中の画面から設計書を起こす。2026-12-22 に markdown 拡張から移した。
   // 配置済みコピーは agent marker に記録が無いため、初回の activate で上書きする。
   // 旧名は oldNames に載せない（外形リバースモードの旧名は dev-cycle 側が掃除する）。
-  { name: 'anytime-reverse-spec' },
+  {
+    name: 'anytime-reverse-spec',
+    // 2026-12-28 に同梱をやめた、設計書を採点する手順書とテンプレート。
+    obsoleteFiles: [
+      'references/evaluation.ja.md',
+      'templates/_eval/prompt.ja.md',
+      'templates/_eval/report.ja.md',
+    ],
+  },
   // 環境・設定の read-only 診断。trail の DB・MCP に依存しないため、2026-07-16 に
   // trail 拡張同梱から移動した（配置済みコピーは agent marker 未記録 → 初回 activate で上書き）。
   {
