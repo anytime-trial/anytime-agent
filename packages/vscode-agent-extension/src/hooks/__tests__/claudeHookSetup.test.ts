@@ -1582,7 +1582,7 @@ module.exports = {
       expect(context).toContain('.claude/skills/anytime-dev-cycle/references/judgment-log.md');
       // 書式の案内は、利用者の文書（docsRoot）の構成に依存させない。
       expect(context).not.toContain('guideline');
-      expect(context).toContain('evaluate_doctrine_gate');
+      expect(context).not.toContain('evaluate_doctrine_gate');
       expect(context).not.toContain('record_instruction');
     });
 

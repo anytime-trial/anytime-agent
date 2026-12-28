@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-28
+
+### Removed
+
+- Bundled skill `anytime-reverse-spec`: removed the evaluation mode (`evaluate=true` and the `candidateDir` option). It only compared the documents with the previously committed version and did not judge whether they were correct, and the mcp-trail tool it required, `evaluate_reverse_spec`, has been removed from Anytime Trail. Evaluation reports already written under `_eval/` are kept; `mode=wash-away` and the final check still skip that folder.
+- The session-start guidance no longer tells Claude to call the mcp-trail tool `evaluate_doctrine_gate` before a What approval, because Anytime Trail has removed that tool. The `log.md` format for approvals is unchanged.
+
 ## [2.4.0] - 2026-12-27
 
 ### Added

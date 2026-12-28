@@ -34,8 +34,7 @@ excerpt: "画面 → 外部 I/F → 機能 → DB の縦断フロー。Container
 
 検出 0 件のセクションでも **見出しは削除せず、本文を「(該当なし)」と書く**こと。
 （画面 0 件のプロジェクトでも §5 は残して「(画面 0 件のため適用外)」と書く）
-理由: 章番号や見出し集合が変わると evaluate=true で過去 commit と Jaccard 比較した際に
-heuristic completeness が大幅低下するため (golden completeness 0.42 の事例あり)。
+理由: 再生成のたびに章番号や見出しが変わると、前の版との差分が読めなくなるため。
 -->
 
 > [!NOTE]
@@ -143,9 +142,7 @@ I/F 系統（mcp-cms / mcp-graph / REST 等）→ 主な対応機能 のマッ�
   該当する外部連携が無ければ「(該当なし)」と書く
 
 シナリオ archetype を勝手に置き換え・追加・削除しない。
-理由: シナリオ見出し名が run ごとに変わると heuristic 見出し Jaccard が崩れ
-heuristic completeness が大幅低下するため (golden vs candidate で 6.1〜6.4 のタイトルが
-全件不一致になり design 0.29 / completeness 0.42 まで落ちた事例あり)。
+理由: シナリオ見出し名が再生成のたびに変わると、前の版との差分が読めなくなるため。
 
 各シナリオの sequenceDiagram は:
 - 参加者は最大 6 個まで

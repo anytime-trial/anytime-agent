@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-28
+
+### 削除
+
+- 同梱スキル `anytime-reverse-spec` の評価モード（`evaluate=true` と `candidateDir` オプション）を廃止しました。評価モードは設計書を前回コミットの版と比べるだけで、正しさは判定していませんでした。必要としていた mcp-trail のツール `evaluate_reverse_spec` も、Anytime Trail から削除されています。`_eval/` に出力済みの評価レポートは残ります。`mode=wash-away` と最終検証は、これまでどおりこのフォルダを対象から外します。
+- セッション開始時の案内から、What 承認の前に mcp-trail の `evaluate_doctrine_gate` を呼ぶ指示を削除しました。Anytime Trail がこのツールを削除したためです。`log.md` の承認の書式は変わりません。
+
 ## [2.4.0] - 2026-12-27
 
 ### 追加
