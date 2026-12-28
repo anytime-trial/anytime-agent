@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-28
+
 ### 削除
 
 - 同梱スキル `anytime-reverse-spec` の評価モード（`evaluate=true` と `candidateDir` オプション）を廃止しました。評価モードは設計書を前回コミットの版と比べるだけで、正しさは判定していませんでした。必要としていた mcp-trail のツール `evaluate_reverse_spec` も、Anytime Trail から削除されています。`_eval/` に出力済みの評価レポートは残ります。`mode=wash-away` と最終検証は、これまでどおりこのフォルダを対象から外します。
