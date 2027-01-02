@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [2.5.1] - 2027-01-02
+
+### Changed
+
+- Bundled skill `anytime-doc-authoring`: design documents (spec) are now limited to four kinds of content: promises to users, operators and integrators; reasons for decisions; settings that live outside the repository; and one overview diagram per system. Lists of settings and commands, default values and copied types are left out, with a pointer to their source instead. Designs for features that have not been scheduled go in a proposal. Existing design documents are not rewritten.
+
+### Fixed
+
+- README: the language links pointed to the previous repository and could not be opened.
+
 ## [2.5.0] - 2026-12-28
 
 ### Removed
